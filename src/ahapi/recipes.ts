@@ -48,16 +48,17 @@ export function ahPageUrl(href: string, fallback: string): string {
   return url?.origin === AH_WEB.origin ? url.href : fallback;
 }
 
+const NAMED_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
 /** AH returns HTML entities in recipe text, e.g. "1&#189; teen". */
-function decodeEntities(s: string): string {
-  const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+export function decodeEntities(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === "#") {
       const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       // Beyond Unicode, fromCodePoint throws: leave such an entity as written.
       return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : m;
     }
-    return named[e.toLowerCase()] ?? m;
+    return NAMED_ENTITIES[e.toLowerCase()] ?? m;
   });
 }
 
@@ -100,6 +101,13 @@ export async function searchRecipes(c: AhClient, text: string, size: number, opt
     recipes: data.result.map((r) => ({ ...r, title: decodeEntities(r.title) })),
     correctedText: data.correctedSearchTerm || undefined,
   };
+}
+
+/** A recipe's title alone, if AH sends one; throws for an unknown id. */
+export async function getRecipeTitle(c: AhClient, id: number): Promise<string | undefined> {
+  const { recipe } = await c.graphql<{ recipe: { title?: string | null } | null }>(`query RecipeTitle($id: Int!) { recipe(id: $id) { title } }`, { id });
+  if (!recipe) throw new Error(`recipe ${id} not found`);
+  return recipe.title ? decodeEntities(recipe.title) : undefined;
 }
 
 /** servings scales the ingredient quantities; AH still reports the default in recipe.servings. */

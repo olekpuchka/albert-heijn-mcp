@@ -20,6 +20,8 @@ import { productSummary, summarizeProduct } from "./views.ts";
 /** Title of a planner entry AH sent without one. */
 const UNTITLED = "(untitled; see the AH app)";
 
+export const recipeIdInput = z.number().int().describe("Allerhande recipe id, e.g. from ah_search_recipes");
+
 const num = z.number().optional();
 const str = z.string().optional();
 const strs = z.array(z.string()).optional();
@@ -310,7 +312,7 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
         "Set servings to scale the ingredient quantities. " +
         "To shop for it, search the ingredients with ah_search_products and add them with ah_add_to_shopping_list.",
       input: {
-        recipe_id: z.number().int().describe("Recipe id from ah_search_recipes"),
+        recipe_id: recipeIdInput,
         servings: z.number().int().optional().describe("Number of servings to scale the ingredients to"),
       },
       output: {
@@ -376,7 +378,7 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
         "(e.g. olive oil, salt). Set dry_run=true to show the matches without adding them. " +
         "Returns the added, skipped and unmatched ingredients, and any whose search failed (worth retrying).",
       input: {
-        recipe_id: z.number().int().describe("Recipe id from ah_search_recipes"),
+        recipe_id: recipeIdInput,
         servings: z.number().int().optional().describe("Number of servings, as in ah_get_recipe"),
         skip: z.array(z.string()).optional().describe('Ingredients to leave out, matched by name, e.g. ["olijfolie", "zout"]'),
         prefer_bonus: z.boolean().optional().describe("Prefer a matching product on bonus (default true)"),

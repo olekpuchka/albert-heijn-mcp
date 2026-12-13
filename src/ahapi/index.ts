@@ -7,5 +7,6 @@ export * from "./orders.ts";
 export * from "./products.ts";
 export * from "./receipts.ts";
 export * from "./recipes.ts";
+export * from "./savedRecipes.ts";
 export * from "./shoppingList.ts";
 export * from "./stores.ts";

@@ -7,8 +7,8 @@ runs:
     # pick a release of modelcontextprotocol/registry and take the sha256 of mcp-publisher_linux_amd64.tar.gz.
     - shell: bash
       env:
-        VERSION: v1.8.1
-        SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
+        VERSION: v1.8.27
+        SHA256: a3cf5c66cc4c3fedaff7734482a6b3d043c8a420c5fa2726768e5c6d71fdd48b
       run: |
         curl -fsSLo mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/mcp-publisher_linux_amd64.tar.gz"
         echo "$SHA256  mcp-publisher.tar.gz" | sha256sum -c

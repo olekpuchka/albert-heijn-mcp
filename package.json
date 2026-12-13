@@ -1,6 +1,6 @@
 {
   "name": "albert-heijn-mcp",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "description": "Unofficial MCP server for Albert Heijn: products, bonus deals, Allerhande recipes, your shopping list and orders in any AI assistant",
   "keywords": [
     "mcp",
@@ -47,7 +47,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.19.1",
+    "@types/node": "^24.19.5",
     "typescript": "^7.0.2"
   }
 }

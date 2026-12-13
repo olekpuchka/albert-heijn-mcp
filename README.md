@@ -9,7 +9,7 @@
 
 **Your Albert Heijn account, in your AI assistant.**
 
-Connect your Albert Heijn account to an AI assistant such as Claude, ChatGPT or Cursor, and do your grocery shopping by just asking. Find products and bonus deals, plan meals from Allerhande recipes, keep your shopping list and delivery order up to date, and look back at what you've bought.
+Connect your Albert Heijn account to an AI assistant such as Claude, ChatGPT or Cursor, and do your grocery shopping by just asking. Find products and bonus deals, plan meals from Allerhande recipes and save your favourites, keep your shopping list and delivery order up to date, and look back at what you've bought.
 
 Technically, it's a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for Albert Heijn 🇳🇱. MCP is the standard way AI apps connect to other services, so it works with any app that supports MCP.
 
@@ -48,6 +48,8 @@ Ask in Dutch, English or any language your assistant speaks:
 > *"Plan three weeknight dinners around what's on bonus this week."*
 
 > *"Put everything for the recipes in my AH meal planner on my shopping list."*
+
+> *"Which of my saved recipes could I make with this week's bonus? Save the panlasagne to my 'Doordeweeks' recipes."*
 
 **Save money**
 
@@ -395,6 +397,11 @@ Tools that return data also return it as [structured output](https://modelcontex
 | `ah_get_recipe` | Ingredients, steps, and nutrition per serving. `servings` scales the ingredients. |
 | `ah_get_meal_plan` | What's planned in the AH app's weekplanner for the next two weeks: recipes, products and notes. |
 | `ah_add_recipe_to_shopping_list` | Match a recipe's ingredients to products and add them to the list in one step. It prefers products on bonus (`prefer_bonus=false` turns that off); `skip` leaves out what you have, and `dry_run=true` previews the matches. |
+| `ah_get_saved_recipes` | Your saved Allerhande recipes, per category: Mijn Favorieten and the categories you made. |
+| `ah_save_recipe` | Save a recipe, in Mijn Favorieten or in the categories you choose. |
+| `ah_unsave_recipe` | Remove a saved recipe, from every category or only from the ones you choose. |
+| `ah_create_recipe_category` | Start a new, empty category for saved recipes. |
+| `ah_delete_recipe_category` | Delete a category; recipes in no other category are no longer saved. Requires `confirm="yes"`. |
 
 </details>
 
@@ -449,7 +456,8 @@ Choosing a delivery or pick-up slot in the AH app moves your shopping list into 
 - **Delivery orders can't be started through the API.** `ah_get_delivery_slots` lists the windows, but booking one, which starts the order, happens in the AH app or on ah.nl. While the order is active, AH doesn't serve the shopping list; the tools say so and point to the order tools.
 - **Ticking off shopping-list items isn't supported:** the API returns no usable item IDs.
 - **Recipes can't be planned in the meal planner:** `ah_get_meal_plan` reads it, but AH's API refuses to add recipes, so planning happens in the AH app.
-- **Limits per call:** at most 99 of a product, 50 items, 100 characters for a free-text item or list name, and details for 20 products.
+- **Your own recipes can't be opened or saved:** `ah_get_saved_recipes` and `ah_get_meal_plan` list them, but only Allerhande recipes work with the other recipe tools.
+- **Limits per call:** at most 99 of a product, 50 items, 100 characters for a free-text item, list name or recipe category name, and details for 20 products.
 
 ## Development
 
