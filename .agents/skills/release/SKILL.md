@@ -17,8 +17,9 @@ Releases the changes since the last tag, committed or not. Nothing leaves this c
 - Review that diff for bugs, with your code review command if you have one (e.g. `/code-review`). Look closely at what is written to the account and at login and tokens.
 - A finding can be wrong: confirm it in the code first. Fix real bugs without asking, each with a test where that is possible, then read your fixes again: they are new code too. Leave refactoring and style for another time: a release is not the moment to change working code.
 
-## 3. Set the version and review the docs
+## 3. Update the packages, set the version and review the docs
 
+- Update everything as "Conventions" in `AGENTS.md` says, workflows included. Leave out a new major version that needs code changes, and mention it in step 5.
 - `npm version X.Y.Z --no-git-tag-version`, and the same version in `manifest.json` and in both places in `server.json`.
 - Read the docs next to the diff, and fix what is missing, wrong or outdated. A test only checks that the README lists every tool, not that the text is right.
   - `README.md`: the tools table with new options, the example questions, limitations that no longer apply, settings and flags, the development section.
@@ -40,6 +41,7 @@ Write the release notes to a temporary file. Follow the previous release (`gh re
 Show the maintainer:
 
 - the version and the commit subject: one conventional-commit line that describes the change, not "release"
+- which packages you updated, and which you left and why
 - what the code and docs reviews found and what you fixed
 - the results of the checks
 - the release notes
