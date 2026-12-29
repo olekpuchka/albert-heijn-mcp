@@ -12,7 +12,7 @@ export interface ListItem {
   quantity: number;
   position: number;
   checked: boolean;
-  /** Fields needed to remove the item. */
+  /** Fields needed to change the item. */
   raw: { type?: string; originCode?: string; description?: string };
 }
 
@@ -63,10 +63,11 @@ function patchShoppingList(c: AhClient, items: ListPatchItem[]): Promise<void> {
 /**
  * Adds products (product ID → units to add). The PATCH sets quantities rather
  * than adding to them, so products already on the list are sent with their
- * current quantity plus the units added.
+ * current quantity plus the units added. Ticked-off units are bought already
+ * and don't count: adding unticks the product.
  */
 export async function addProductsToShoppingList(c: AhClient, quantities: Map<number, number>): Promise<void> {
-  const current = new Map((await getShoppingList(c)).filter((it) => it.productId).map((it) => [it.productId, it.quantity]));
+  const current = new Map((await getShoppingList(c)).filter((it) => it.productId && !it.checked).map((it) => [it.productId, it.quantity]));
   const items = [...quantities].map(([productId, quantity]) => ({
     description: "",
     productId,
@@ -83,19 +84,27 @@ export function addTextToShoppingList(c: AhClient, text: string): Promise<void> 
   return patchShoppingList(c, [{ description: text, quantity: 1, type: "SHOPPABLE", originCode: "PRD", strikeThrough: false }]);
 }
 
+/** The PATCH item for an item from getShoppingList, with changes. */
+function toPatchItem(it: ListItem, changes: Partial<Pick<ListPatchItem, "quantity" | "strikeThrough">>): ListPatchItem {
+  return {
+    // AH matches product items by productId and free-text items by description.
+    // GET omits type and originCode; use the values sent when adding.
+    description: it.raw.description || it.name,
+    ...(it.productId ? { productId: it.productId } : {}),
+    quantity: it.quantity,
+    type: it.raw.type || "SHOPPABLE",
+    originCode: it.raw.originCode || "PRD",
+    strikeThrough: it.checked,
+    ...changes,
+  };
+}
+
 /** Removes items from getShoppingList by setting their quantity to 0. */
 export function removeFromShoppingList(c: AhClient, items: ListItem[]): Promise<void> {
-  return patchShoppingList(
-    c,
-    items.map((it) => ({
-      // AH matches product items by productId and free-text items by description.
-      // GET omits type and originCode; use the values sent when adding.
-      description: it.raw.description || it.name,
-      ...(it.productId ? { productId: it.productId } : {}),
-      quantity: 0,
-      type: it.raw.type || "SHOPPABLE",
-      originCode: it.raw.originCode || "PRD",
-      strikeThrough: false,
-    })),
-  );
+  return patchShoppingList(c, items.map((it) => toPatchItem(it, { quantity: 0, strikeThrough: false })));
+}
+
+/** Ticks items from getShoppingList off, or back on; they stay on the list. */
+export function checkShoppingListItems(c: AhClient, items: ListItem[], checked: boolean): Promise<void> {
+  return patchShoppingList(c, items.map((it) => toPatchItem(it, { strikeThrough: checked })));
 }

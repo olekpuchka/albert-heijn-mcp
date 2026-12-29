@@ -1,5 +1,6 @@
 import { log } from "../log.ts";
 import type { AhClient } from "./client.ts";
+import { fromGraphqlProduct, GRAPHQL_PRODUCT_FIELDS, type GraphqlProduct, type Product } from "./products.ts";
 
 /** Allerhande recipe search result. */
 export interface RecipeSummary {
@@ -31,7 +32,7 @@ export interface Recipe {
   servings: { number: number; type: string };
   rating?: { average?: number | null; count?: number | null } | null;
   /** text is the full line ("2 middelgrote uien"); name the ingredient alone ("middelgrote ui"). */
-  ingredients: { text: string; name: string }[];
+  ingredients: { id: number; text: string; name: string }[];
   preparation?: { steps?: string[] } | null;
   nutritions?: Record<"energy" | "carbohydrates" | "fat" | "protein", Nutrition | null> | null;
 }
@@ -103,11 +104,66 @@ export async function searchRecipes(c: AhClient, text: string, size: number, opt
   };
 }
 
-/** A recipe's title alone, if AH sends one; throws for an unknown id. */
-export async function getRecipeTitle(c: AhClient, id: number): Promise<string | undefined> {
-  const { recipe } = await c.graphql<{ recipe: { title?: string | null } | null }>(`query RecipeTitle($id: Int!) { recipe(id: $id) { title } }`, { id });
+/** A recipe's title, if AH sends one, and page alone; throws for an unknown id. */
+export async function getRecipePage(c: AhClient, id: number): Promise<{ title?: string; url: string }> {
+  const { recipe } = await c.graphql<{ recipe: { title?: string | null; href?: string | null } | null }>(
+    `query RecipePage($id: Int!) { recipe(id: $id) { title href } }`,
+    { id },
+  );
   if (!recipe) throw new Error(`recipe ${id} not found`);
-  return recipe.title ? decodeEntities(recipe.title) : undefined;
+  const fallback = recipeUrl(id, "");
+  return {
+    title: recipe.title ? decodeEntities(recipe.title) : undefined,
+    url: recipe.href ? ahPageUrl(recipe.href, fallback) : fallback,
+  };
+}
+
+/** A product for an ingredient, and how many of it cover the amount the recipe needs. */
+export interface ProductChoice {
+  product: Product;
+  quantity: number;
+}
+
+/** What AH suggests buying for an ingredient. */
+export interface IngredientProducts {
+  ingredientId: number;
+  /** AH expects people to have it at home, e.g. salt or oil; it comes without a product. */
+  pantry: boolean;
+  /** Absent for pantry items and ingredients AH has no product for. */
+  choice?: ProductChoice;
+  alternatives: ProductChoice[];
+}
+
+/** AH's own products for a recipe's ingredients, in amounts for servings (default: the recipe's own). */
+export async function getRecipeProducts(c: AhClient, id: number, servings?: number): Promise<IngredientProducts[]> {
+  const choice = `quantity product { ${GRAPHQL_PRODUCT_FIELDS} imagePack { small { url } } }`;
+  const query = `query RecipeProducts($options: RecipeProductSuggestionV2Input!) {
+  recipeProductSuggestionsV2(options: $options) {
+    optional
+    ingredient { id }
+    productSuggestion { ${choice} }
+    alternativeSections { productSuggestions { ${choice} } }
+  }
+}`;
+  type RawChoice = { quantity?: number | null; product?: GraphqlProduct | null } | null;
+  const data = await c.graphql<{
+    recipeProductSuggestionsV2:
+      | {
+          optional?: boolean | null;
+          ingredient: { id: number };
+          productSuggestion?: RawChoice;
+          alternativeSections?: { productSuggestions?: RawChoice[] | null }[] | null;
+        }[]
+      | null;
+  }>(query, { options: { recipeId: id, numberOfServings: servings } });
+  const toChoices = (r: RawChoice | undefined): ProductChoice[] =>
+    r?.product ? [{ product: fromGraphqlProduct(r.product), quantity: Math.max(r.quantity ?? 1, 1) }] : [];
+  return (data.recipeProductSuggestionsV2 ?? []).map((s) => ({
+    ingredientId: s.ingredient.id,
+    pantry: Boolean(s.optional),
+    choice: toChoices(s.productSuggestion)[0],
+    alternatives: (s.alternativeSections ?? []).flatMap((a) => (a.productSuggestions ?? []).flatMap(toChoices)),
+  }));
 }
 
 /** servings scales the ingredient quantities; AH still reports the default in recipe.servings. */
@@ -117,7 +173,7 @@ export async function getRecipe(c: AhClient, id: number, servings?: number): Pro
     id title description href cookTime nutriScore courses cuisines
     servings { number type }
     rating { average count }
-    ingredients { text name { singular } }
+    ingredients { id text name { singular } }
     preparation { steps }
     nutritions {
       energy { value unit name } carbohydrates { value unit name }
@@ -126,13 +182,14 @@ export async function getRecipe(c: AhClient, id: number, servings?: number): Pro
   }
 }`;
   const { recipe: r } = await c.graphql<{
-    recipe: Omit<Recipe, "ingredients"> & { ingredients: { text: string; name?: { singular?: string } | null }[] };
+    recipe: Omit<Recipe, "ingredients"> & { ingredients: { id: number; text: string; name?: { singular?: string } | null }[] };
   }>(query, { id, servings });
   return {
     ...r,
     title: decodeEntities(r.title),
     description: r.description && decodeEntities(r.description),
     ingredients: r.ingredients.map((i) => ({
+      id: i.id,
       text: decodeEntities(i.text),
       name: decodeEntities(i.name?.singular || i.text),
     })),

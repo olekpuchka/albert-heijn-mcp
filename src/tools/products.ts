@@ -25,9 +25,9 @@ const MAX_PRODUCT_IDS = 20;
 /** Search filters → AH property ids. */
 const FILTERS = {
   organic: "np_biologisch",
-  prijsfavoriet: "np_verbluffen",
+  prijsfavoriet: "np_goedkoopje",
   new: "np_nieuw",
-  frozen: "diepvries",
+  frozen: "np_diepvries",
   vegan: "sp_include_dieet_veganistisch",
   vegetarian: "sp_include_dieet_vegetarisch",
   low_sugar: "sp_include_dieet_laag_suiker",
@@ -80,6 +80,8 @@ export function registerProductTools(server: McpServer, ctx: ToolContext): void 
         "sort orders results: relevance (default), price_low_high, price_high_low, most_bought (by this user), nutriscore. " +
         "category_id (from ah_get_categories) limits results to one category; with category_id, queries may be left " +
         "out to list the category itself, e.g. the cheapest products in it. " +
+        "previously_bought=true limits results to products this user bought before, in store or online, e.g. for " +
+        "'my usual yoghurt'; it combines with the other options, and queries may be left out to list everything they bought. " +
         "Returns, per query: id, title, price, bonus_price, unit, is_bonus, bonus_mechanism, image_url.",
       input: {
         queries: z
@@ -101,16 +103,17 @@ export function registerProductTools(server: McpServer, ctx: ToolContext): void 
           .optional()
           .describe("Result order (default relevance)"),
         category_id: z.number().int().positive().optional().describe("Only products in this category, from ah_get_categories"),
+        previously_bought: z.boolean().optional().describe("Return only products the user bought before (default false)"),
       },
       output: {
         searches: z.array(z.object({ query: z.string(), results: z.array(productSummary), error: z.string().optional() })),
       },
     },
-    async (c, { queries, limit, bonus, filters, sort, category_id }) => {
+    async (c, { queries, limit, bonus, filters, sort, category_id, previously_bought }) => {
       let qs = (queries ?? []).map((q) => q.trim()).filter(Boolean).slice(0, MAX_QUERIES);
-      // A category alone lists the category: one search with no words.
-      if (qs.length === 0 && category_id) qs = [""];
-      if (qs.length === 0) throw new Error("provide at least one search query, or a category_id");
+      // A category or previously_bought alone lists all its products: one search with no words.
+      if (qs.length === 0 && (category_id || previously_bought)) qs = [""];
+      if (qs.length === 0) throw new Error("provide at least one search query, a category_id, or previously_bought=true");
       const perQuery = Math.min(orDefault(limit, qs.length > 1 ? 5 : 10), 30);
 
       const results = qs.map((query) => ({
@@ -123,6 +126,7 @@ export function registerProductTools(server: McpServer, ctx: ToolContext): void 
         properties: [...new Set(filters ?? [])].map((f) => FILTERS[f]).sort(),
         sort: SORTS[sort ?? "relevance"],
         categoryId: category_id,
+        previouslyBought: Boolean(previously_bought),
       };
       await parallel(qs.length, 3, async (i) => {
         const r = results[i]!;
@@ -346,8 +350,8 @@ export function registerProductTools(server: McpServer, ctx: ToolContext): void 
 
 /** Cached, retried product search. */
 export function search(ctx: ToolContext, c: AhClient, query: string, limit: number, opts: SearchOptions): Promise<Product[]> {
-  // most_bought orders by this account's purchases, so it is cached per login.
-  const account = opts.sort === "PURCHASE_FREQUENCY" ? c.token : undefined;
+  // These depend on this account's purchases, so they are cached per login.
+  const account = opts.sort === "PURCHASE_FREQUENCY" || opts.previouslyBought ? c.token : undefined;
   return ctx.searches.getOrLoad(JSON.stringify([query, limit, opts, account]), () =>
     withRetry("ah_search_products", () => searchProducts(c, query, limit, opts)),
   );

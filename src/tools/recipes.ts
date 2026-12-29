@@ -5,14 +5,17 @@ import {
   ahPageUrl,
   getMealPlan,
   getRecipe,
-  type Product,
+  getRecipeProducts,
+  type ProductChoice,
   productUrl,
   type RecipeFilter,
   type RecipeSort,
   recipeUrl,
   searchRecipes,
 } from "../ahapi/index.ts";
-import { addAuthedTool, nonFatal, orDefault, parallel, structured, type ToolContext, wrapError } from "./common.ts";
+import { log } from "../log.ts";
+import { addAuthedTool, MAX_QUANTITY, nonFatal, orDefault, parallel, structured, type ToolContext, wrapError } from "./common.ts";
+import { pickProduct, plainWords, preferredChoice, sameWord, TAP_WATER, words } from "./matching.ts";
 import { search } from "./products.ts";
 import { listCall } from "./shoppingList.ts";
 import { productSummary, summarizeProduct } from "./views.ts";
@@ -129,90 +132,8 @@ function recipeFilters(names: readonly RecipeFilterName[]): RecipeFilter[] {
   return [...groups].map(([group, values]) => ({ group, values: [...values] }));
 }
 
-/** Words that mark an ingredient nobody buys: "kokend water", "500 ml water", not "waterkers" or "kokoswater". */
-const TAP_WATER = new Set(["water", "kraanwater", "ijswater"]);
-
 /** Search results scored per ingredient: AH ranks flavoured products (apple yoghurt) above plain ones (apples). */
 const CANDIDATES = 20;
-
-/** Words that say nothing about what the product is: labels, packaging and filler. */
-const NEUTRAL = new Set(
-  ["ah", "biologisch", "biologische", "bio", "excellent", "basic", "terra", "vers", "verse", "stuk", "stuks", "per"].concat(
-    ["uit", "in", "met", "van", "en", "of", "de", "het", "een"],
-    ["blik", "pot", "potje", "pak", "zak", "fles", "schaal", "net", "doos", "doosje", "bak", "bakje", "tros"],
-  ),
-);
-
-/** Product types that make a title a flavoured product ("knijpyoghurt appel", "crackers zout") unless the ingredient names them. */
-const PRODUCT_TYPES = ["yoghurt", "kwark", "vla", "toetje", "sap", "drank", "limonade", "smoothie", "thee"].concat(
-  ["crackers", "chips", "pretzels", "popcorn", "koek", "koekjes", "wafels", "reep", "snoep", "zoutjes", "ijs"],
-);
-
-/** Dutch adjective forms: "rode paprika" is AH's "Paprika rood". */
-const BASE: Record<string, string> = { rode: "rood", gele: "geel", groene: "groen", witte: "wit", zwarte: "zwart", zoete: "zoet" };
-
-/** Lowercase words without accents or neutral ones, e.g. for a search query. */
-const plainWords = (s: string) =>
-  s
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .split(/[^a-z]+/)
-    .filter((w) => w.length > 1 && !NEUTRAL.has(w));
-
-/** plainWords with adjectives in their base form, for comparing. */
-const words = (s: string) => plainWords(s).map((w) => BASE[w] ?? w);
-
-/** Regular plural and diminutive endings: "uien", "appeltjes". Irregular ones like "eieren" are not covered. */
-const ENDINGS = ["s", "en", "n", "tje", "tjes"];
-
-const sameWord = (a: string, b: string) => a === b || ENDINGS.some((e) => b === a + e || a === b + e);
-
-/**
- * How well a product title names an ingredient: matched ingredient words, minus 0.1 per other title
- * word, which ready meals and mixes have many of, and 0.3 more per product type (yoghurt, crackers) the
- * ingredient doesn't name. A word or its plural counts 1. Dutch compounds end in
- * their noun, so a shared end counts 0.75 ("tarwebloem" is flour) and a shared start only 0.25
- * ("bloemkool" is not); both need 4+ letters in common.
- */
-function matchScore(ingredient: string, title: string): number {
-  const want = words(ingredient);
-  const have = words(title);
-  if (want.length === 0) return 0;
-  const used = new Set<string>();
-  let matched = 0;
-  for (const w of want) {
-    let best = 0;
-    let bestWord = "";
-    for (const t of have) {
-      const long = Math.min(t.length, w.length) >= 4;
-      const score = sameWord(w, t)
-        ? 1
-        : long && (t.endsWith(w) || w.endsWith(t))
-          ? 0.75
-          : long && (t.startsWith(w) || w.startsWith(t))
-            ? 0.25
-            : 0;
-      if (score > best) [best, bestWord] = [score, t];
-    }
-    matched += best;
-    if (bestWord) used.add(bestWord);
-  }
-  if (matched === 0) return 0;
-  const extra = have.filter((t) => !used.has(t)).length;
-  // Matched words count too: "zoutjes" (a snack) is not "zout".
-  const flavoured = have.filter((t) => !want.includes(t) && PRODUCT_TYPES.some((type) => t.endsWith(type))).length;
-  return matched / want.length - 0.1 * extra - 0.3 * flavoured;
-}
-
-/** The best-named product for an ingredient; among equally good ones, one on bonus if preferBonus. */
-function pickProduct(ingredient: string, products: Product[], preferBonus: boolean): Product | undefined {
-  const scored = products.map((p) => ({ p, score: matchScore(ingredient, p.title) })).filter((x) => x.score > 0);
-  if (scored.length === 0) return undefined;
-  const best = Math.max(...scored.map((x) => x.score));
-  const top = scored.filter((x) => x.score === best).map((x) => x.p);
-  return (preferBonus && top.find((p) => p.isBonus)) || top[0];
-}
 
 export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
   addAuthedTool(
@@ -310,7 +231,7 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
       description:
         "Get an Allerhande recipe by id: ingredients, preparation steps, and nutrition per serving. " +
         "Set servings to scale the ingredient quantities. " +
-        "To shop for it, search the ingredients with ah_search_products and add them with ah_add_to_shopping_list.",
+        "To shop for it, use ah_add_recipe_to_shopping_list.",
       input: {
         recipe_id: recipeIdInput,
         servings: z.number().int().optional().describe("Number of servings to scale the ingredients to"),
@@ -372,46 +293,71 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
       kind: "additive",
       description:
         "Put the ingredients of an Allerhande recipe on the shopping list in one step. " +
-        "Each ingredient is matched to the AH product whose name fits it best (among equally good matches, " +
-        "one on bonus unless prefer_bonus=false); " +
-        "one unit of each product is added. Water is always skipped; pass skip for anything the user already has " +
-        "(e.g. olive oil, salt). Set dry_run=true to show the matches without adding them. " +
-        "Returns the added, skipped and unmatched ingredients, and any whose search failed (worth retrying).",
+        "Adds the product Albert Heijn suggests for each ingredient, as many as the servings need; if an equally fitting one " +
+        "on bonus costs no more, that one, unless prefer_bonus=false. " +
+        "Water is always skipped, and basics people usually have at home (e.g. salt, oil) are not added but returned as pantry: " +
+        "mention them, and add any the user doesn't have with ah_search_products and ah_add_to_shopping_list. " +
+        "Pass skip for anything else the user already has. Set dry_run=true to show the matches without adding them. " +
+        "Returns the added, pantry, skipped and unmatched ingredients, and any whose search failed (worth retrying). Pass on any warnings.",
       input: {
         recipe_id: recipeIdInput,
         servings: z.number().int().optional().describe("Number of servings, as in ah_get_recipe"),
-        skip: z.array(z.string()).optional().describe('Ingredients to leave out, matched by name, e.g. ["olijfolie", "zout"]'),
-        prefer_bonus: z.boolean().optional().describe("Prefer a matching product on bonus (default true)"),
+        skip: z.array(z.string()).optional().describe('Ingredients to leave out, matched by name, e.g. ["knoflook", "rijst"]'),
+        prefer_bonus: z.boolean().optional().describe("Prefer an equally fitting product on bonus that costs no more (default true)"),
         dry_run: z.boolean().optional().describe("Only show the matches; don't add anything"),
       },
       output: {
         recipe: z.string(),
-        added: z.array(z.object({ ingredient: z.string(), product: productSummary })),
+        url: z.string(),
+        added: z.array(z.object({ ingredient: z.string(), quantity: z.number(), product: productSummary })),
+        pantry: z.array(z.string()),
         skipped: z.array(z.string()),
         not_found: z.array(z.string()),
         /** Searches that failed (e.g. AH unavailable); unlike not_found, these may exist. */
         failed: z.array(z.string()),
+        warnings: z.array(z.string()).optional(),
         dry_run: z.boolean(),
       },
     },
     async (c, args) => {
       if (args.recipe_id <= 0) throw new Error("recipe_id is required");
       const servings = args.servings && args.servings > 0 ? args.servings : undefined;
-      const recipe = await getRecipe(c, args.recipe_id, servings).catch((err: unknown) => {
-        throw wrapError(`could not get recipe ${args.recipe_id}; check the id`, err);
-      });
+      const warnings: string[] = [];
+      const [recipe, suggestions] = await Promise.all([
+        getRecipe(c, args.recipe_id, servings).catch((err: unknown) => {
+          throw wrapError(`could not get recipe ${args.recipe_id}; check the id`, err);
+        }),
+        // Without AH's suggestions every ingredient is searched for.
+        nonFatal(
+          () => getRecipeProducts(c, args.recipe_id, servings),
+          (err) => {
+            log.warn("could not fetch AH's products for the recipe; searching instead", { err });
+            warnings.push(
+              "Albert Heijn's product suggestions were not available, so products were matched by name, one pack each, " +
+                "and basics such as salt and oil were not kept apart: check the products and quantities",
+            );
+            return [];
+          },
+        ),
+      ]);
+      const suggested = new Map(suggestions.map((s) => [s.ingredientId, s]));
       // A skip entry matches an ingredient containing all its words, so "zout" skips "zout en peper" but not "ongezouten boter".
       const skips = (args.skip ?? []).map(words).filter((w) => w.length > 0);
       const isSkipped = (name: string) => {
         const have = words(name);
         return have.some((w) => TAP_WATER.has(w)) || skips.some((s) => s.every((w) => have.some((t) => sameWord(w, t))));
       };
-      const wanted = recipe.ingredients.filter((i) => !isSkipped(i.name));
+      const isPantry = (id: number) => suggested.get(id)?.pantry ?? false;
+      const wanted = recipe.ingredients.filter((i) => !isSkipped(i.name) && !isPantry(i.id));
+      const preferBonus = args.prefer_bonus !== false;
 
-      const matches: (Product | undefined)[] = new Array(wanted.length);
+      const matches: (ProductChoice | undefined)[] = new Array(wanted.length);
       const errors: (unknown | undefined)[] = new Array(wanted.length);
       await parallel(wanted.length, 3, async (i) => {
-        const name = wanted[i]!.name;
+        const { id, name } = wanted[i]!;
+        const suggestion = suggested.get(id);
+        matches[i] = suggestion && preferredChoice(name, suggestion, preferBonus);
+        if (matches[i]) return;
         // Packaging and filler words ("uit blik") only confuse AH's search.
         const query = plainWords(name).join(" ") || name;
         const products = await nonFatal(
@@ -421,26 +367,38 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
             return [];
           },
         );
-        matches[i] = pickProduct(name, products, args.prefer_bonus !== false);
+        const product = pickProduct(name, products, preferBonus);
+        matches[i] = product && { product, quantity: 1 };
       });
       if (wanted.length > 0 && errors.filter(Boolean).length === wanted.length) {
         throw wrapError("could not search for the ingredients", errors[0]);
       }
 
       const added = wanted.flatMap((ing, i) => {
-        const p = matches[i];
-        return p ? [{ ingredient: ing.text, product: summarizeProduct(p) }] : [];
+        const m = matches[i];
+        return m ? [{ ingredient: ing.text, quantity: Math.min(m.quantity, MAX_QUANTITY), product: summarizeProduct(m.product) }] : [];
       });
-      const quantities = new Map(added.map((a) => [a.product.id, 1]));
+      // Ingredients can share a product (butter for the pan and the sauce). Amounts that need several packs add up;
+      // small ones, each rounded up to a whole pack, share one.
+      const quantities = new Map<number, number>();
+      for (const [id, uses] of Map.groupBy(added, (a) => a.product.id)) {
+        const packs = uses.reduce((sum, a) => sum + (a.quantity > 1 ? a.quantity : 0), 0);
+        const quantity = Math.min(packs || 1, MAX_QUANTITY);
+        quantities.set(id, quantity);
+        if (uses.length > 1) warnings.push(`${uses.length} ingredients use ${uses[0]!.product.title}: ${quantity} in total, not per ingredient`);
+      }
       if (!args.dry_run && quantities.size > 0) {
         await listCall("failed to add the ingredients", () => addProductsToShoppingList(c, quantities));
       }
       return structured({
         recipe: recipe.title,
+        url: ahPageUrl(recipe.href, recipeUrl(recipe.id, "")),
         added,
+        pantry: recipe.ingredients.filter((i) => !isSkipped(i.name) && isPantry(i.id)).map((i) => i.text),
         skipped: recipe.ingredients.filter((i) => isSkipped(i.name)).map((i) => i.text),
         not_found: wanted.filter((_, i) => !matches[i] && !errors[i]).map((i) => i.text),
         failed: wanted.filter((_, i) => errors[i]).map((i) => i.text),
+        warnings: warnings.length ? warnings : undefined,
         dry_run: Boolean(args.dry_run),
       });
     },

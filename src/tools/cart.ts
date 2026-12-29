@@ -20,6 +20,7 @@ import {
   formatDate,
   formatTime,
   nonFatal,
+  productLinks,
   structured,
   orDefault,
   quantitySchema,
@@ -96,11 +97,8 @@ export function registerCartTools(server: McpServer, ctx: ToolContext): void {
       const order = await activeOrder(c);
       if (!order) throw new Error(NO_ACTIVE_ORDER);
       await setOrderItems(c, order.id, new Map([[product_id, quantity]]));
-      return text(
-        quantity === 0
-          ? `Product ${product_id} removed from cart.`
-          : `Product ${product_id} quantity set to ${quantity}.`,
-      );
+      const name = (await productLinks(c, [product_id])).get(product_id);
+      return text(quantity === 0 ? `Removed from the order: ${name}.` : `Quantity set to ${quantity}: ${name}.`);
     },
   );
 
@@ -121,7 +119,7 @@ export function registerCartTools(server: McpServer, ctx: ToolContext): void {
       const order = await activeOrder(c);
       if (!order) return text("Your cart is empty: there is no active order.");
       await setOrderItems(c, order.id, new Map([[product_id, 0]]));
-      return text(`Product ${product_id} removed from cart.`);
+      return text(`Removed from the order: ${(await productLinks(c, [product_id])).get(product_id)}.`);
     },
   );
 

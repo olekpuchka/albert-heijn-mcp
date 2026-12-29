@@ -40,6 +40,7 @@ export function registerStoreTools(server: McpServer, ctx: ToolContext): void {
             street: str,
             city: str,
             postal_code: str,
+            opening_hours: z.array(z.object({ date: z.string(), day: z.string(), hours: z.string() })).optional(),
           }),
         ),
       },
@@ -47,7 +48,8 @@ export function registerStoreTools(server: McpServer, ctx: ToolContext): void {
         "Find Albert Heijn stores near a Dutch postal code. " +
         "If no postal_code is given, uses the address from the member profile and lists the member's favourite store " +
         "(set in the AH app) first. The favourite store is marked favorite: true. " +
-        "Returns store id (use this for ah_get_last_chance_items), name, type, and address.",
+        "Returns store id (use this for ah_get_last_chance_items), name, type, address, and opening_hours " +
+        "for the coming week, holidays included: per date, hours like '08:00-22:00' or 'closed'; missing if AH can't give them.",
       input: {
         postal_code: z
           .string()
@@ -56,7 +58,7 @@ export function registerStoreTools(server: McpServer, ctx: ToolContext): void {
       },
     },
     async (c, { postal_code }) => {
-      const favourite = await optionalFavouriteStore(c);
+      const favourite = await optionalFavouriteStore(c, true);
       let postalCode = postal_code;
       if (!postalCode) {
         postalCode = await nonFatal(
@@ -70,7 +72,7 @@ export function registerStoreTools(server: McpServer, ctx: ToolContext): void {
         );
       }
       if (!postalCode && !favourite) throw new Error("no postal_code provided and member profile has no address on file");
-      let stores = postalCode ? await searchStores(c, postalCode) : [];
+      let stores = postalCode ? await withHours((hours) => searchStores(c, postalCode, hours)) : [];
       // Without a postal code the user means "my stores": their favourite first, then the ones near home.
       if (!postal_code && favourite) stores = [favourite, ...stores.filter((s) => s.id !== favourite.id)];
       return structured(
@@ -83,6 +85,7 @@ export function registerStoreTools(server: McpServer, ctx: ToolContext): void {
             street: [s.address?.street, s.address?.houseNumber].filter(Boolean).join(" ") || undefined,
             city: s.address?.city || undefined,
             postal_code: s.address?.postalCode || undefined,
+            opening_hours: openingHours(s),
           })),
         },
         stores.length ? undefined : `No AH stores found near ${postalCode}.`,
@@ -152,6 +155,20 @@ export function registerStoreTools(server: McpServer, ctx: ToolContext): void {
   );
 }
 
+const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" });
+
+/** Opening hours for the 7 days from today, or undefined if AH has none. */
+function openingHours(s: Store): { date: string; day: string; hours: string }[] | undefined {
+  const today = formatDate(new Date().toISOString(), false);
+  const days = (s.openingDays ?? []).flat().filter((d) => d.date >= today);
+  if (days.length === 0) return undefined;
+  return days.slice(0, 7).map((d) => ({
+    date: d.date,
+    day: weekday.format(new Date(d.date)),
+    hours: d.openingHour ? `${d.openingHour.openFrom}-${d.openingHour.openUntil}` : "closed",
+  }));
+}
+
 /** The member's postal code, or "" if none is on file. */
 async function memberPostalCode(ctx: ToolContext, c: AhClient): Promise<string> {
   try {
@@ -161,10 +178,22 @@ async function memberPostalCode(ctx: ToolContext, c: AhClient): Promise<string> 
   }
 }
 
+/** Stores with their opening hours; without them if AH can't give those, as the stores matter more. */
+async function withHours<T>(load: (hours: boolean) => Promise<T>): Promise<T> {
+  const loaded = await nonFatal(
+    async () => ({ stores: await load(true) }),
+    (err) => {
+      log.warn("could not fetch stores with opening hours; trying without", { err });
+      return undefined;
+    },
+  );
+  return loaded ? loaded.stores : load(false);
+}
+
 /** The member's favourite store, or undefined if none is set or AH can't say: callers fall back to the address. */
-function optionalFavouriteStore(c: AhClient): Promise<Store | undefined> {
+function optionalFavouriteStore(c: AhClient, hours = false): Promise<Store | undefined> {
   return nonFatal(
-    () => favouriteStore(c),
+    () => (hours ? withHours((h) => favouriteStore(c, h)) : favouriteStore(c)),
     (err) => {
       log.warn("could not fetch the favourite store; using the member address", { err });
       return undefined;

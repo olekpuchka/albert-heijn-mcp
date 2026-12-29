@@ -69,6 +69,10 @@ Ask in Dutch, English or any language your assistant speaks:
 
 > *"Put the products I buy most back on my list."*
 
+> *"Add my usual yoghurt to the list."*
+
+> *"I've got the milk and the eggs, tick them off."*
+
 > *"What's this product, and is it on bonus?"* (with a photo of its barcode)
 
 > *"What's the cheapest cheese at AH right now?"*
@@ -84,6 +88,8 @@ Ask in Dutch, English or any language your assistant speaks:
 > *"Add two more packs of milk to my upcoming delivery."*
 
 > *"Make a favourites list called Pasta night with everything from this recipe."*
+
+> *"Is my AH open on New Year's Day?"*
 
 > *"Any vandaag-af bread or vegetables at my local AH worth picking up tonight?"*
 
@@ -357,7 +363,7 @@ node dist/index.js login [--remote]
 
 These are what your assistant uses behind the scenes; you don't call them yourself. Read-only tools are marked as such, so apps can run them without asking. Tools that remove data are marked destructive, so apps ask for confirmation first.
 
-Tools that return data also return it as [structured output](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#structured-content) with a declared schema, for clients that use it. Products and recipes in tool results include a `url` to their page on ah.nl, and the server asks the assistant to link their names to it.
+Tools that return data also return it as [structured output](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#structured-content) with a declared schema, for clients that use it. Products and recipes in tool results include a `url` to their page on ah.nl, and the server asks the assistant to make their names clickable links to it. Whether links are clickable depends on the app.
 
 <details>
 <summary><b>Account</b></summary>
@@ -375,7 +381,7 @@ Tools that return data also return it as [structured output](https://modelcontex
 
 | Tool | Description |
 |---|---|
-| `ah_search_products` | Search one or more keywords at once; Dutch terms work best. Filter by `bonus=true` or by `filters` (organic, vegan, gluten_free and other diets, allergens and labels), and `sort` by price, what you buy most, or Nutri-Score. `category_id` limits it to one category, or lists the category on its own. |
+| `ah_search_products` | Search one or more keywords at once; Dutch terms work best. Filter by `bonus=true` or by `filters` (organic, vegan, gluten_free and other diets, allergens and labels), and `sort` by price, what you buy most, or Nutri-Score. `category_id` limits it to one category, or lists the category on its own. `previously_bought=true` limits it to products you bought before, or lists them all. |
 | `ah_get_products` | Details for one or more products, by product ID or by `barcodes` (the number under a barcode). `include_nutritional_info=true` adds the nutrition table. |
 | `ah_get_categories` | AH's top-level product categories, or a category's subcategories with their product counts, for `category_id` in `ah_search_products`. |
 | `ah_get_product_alternatives` | Similar products and substitutes AH suggests for a product. |
@@ -383,7 +389,7 @@ Tools that return data also return it as [structured output](https://modelcontex
 | `ah_get_bonus_group_products` | The individual products behind a group deal such as "2+1 gratis". |
 | `ah_get_personal_offers` | Your personal offers (Bonus Box): which are activated, which you can still activate, and how many you may activate this week. |
 | `ah_activate_personal_offer` | Activate personal offers you choose. AH limits activations per week and they can't be undone. |
-| `ah_search_stores` | Nearby stores, by postal code or your own address, with your favourite store first. |
+| `ah_search_stores` | Nearby stores with opening hours for the coming week, by postal code or your own address, with your favourite store first. |
 | `ah_get_last_chance_items` | Vandaag-af markdowns in a store; your favourite store by default. |
 
 </details>
@@ -396,7 +402,7 @@ Tools that return data also return it as [structured output](https://modelcontex
 | `ah_search_recipes` | Search Allerhande recipes; Dutch terms work best. `filters` narrows by diet, course, cuisine, occasion, season or cooking method (e.g. `vegetarian`, `quick`, `italian`), and works without a query too; `sort` orders by relevance, newest or popular. |
 | `ah_get_recipe` | Ingredients, steps, and nutrition per serving. `servings` scales the ingredients. |
 | `ah_get_meal_plan` | What's planned in the AH app's weekplanner for the next two weeks: recipes, products and notes. |
-| `ah_add_recipe_to_shopping_list` | Match a recipe's ingredients to products and add them to the list in one step. It prefers products on bonus (`prefer_bonus=false` turns that off); `skip` leaves out what you have, and `dry_run=true` previews the matches. |
+| `ah_add_recipe_to_shopping_list` | Add the products AH suggests for a recipe to the list in one step, as many as the servings need. It picks an equally fitting product on bonus if that costs no more (`prefer_bonus=false` turns that off). Basics such as salt and oil are listed but not added; `skip` leaves out what else you have, and `dry_run=true` previews the matches. |
 | `ah_get_saved_recipes` | Your saved Allerhande recipes, per category: Mijn Favorieten and the categories you made. |
 | `ah_save_recipe` | Save a recipe, in Mijn Favorieten or in the categories you choose. |
 | `ah_unsave_recipe` | Remove a saved recipe, from every category or only from the ones you choose. |
@@ -413,6 +419,7 @@ Tools that return data also return it as [structured output](https://modelcontex
 | `ah_get_shopping_list` | Your shopping list ("Mijn lijst"), the basket you fill while shopping. |
 | `ah_add_to_shopping_list` | Put products on the list, with a quantity each. |
 | `ah_add_free_text_to_shopping_list` | Add a free-text item, like "verse bloemen". |
+| `ah_check_shopping_list_items` | Tick products or free-text items off, or untick them with `checked=false`. |
 | `ah_remove_from_shopping_list` | Remove products or free-text items. |
 | `ah_clear_shopping_list` | Remove everything. Requires `confirm="yes"`. |
 | `ah_get_favorite_lists` | Your favourite lists ("Mijn lijstjes"). |
@@ -447,14 +454,13 @@ Choosing a delivery or pick-up slot in the AH app moves your shopping list into 
 | `ah_get_order_details` | Products in one order. |
 | `ah_get_frequent_items` | The products you buy most, counted over your delivery orders and in-store receipts of the last few months (`months`, default 3). `source` limits it to `online` or `in_store`. |
 | `ah_get_receipts` | Recent in-store receipts (kassabonnen). |
-| `ah_get_receipt_details` | Items, deposit, discounts, koopzegels bought and payment for one receipt, with its total. |
+| `ah_get_receipt_details` | Items (linked to the product where AH still sells it), deposit, discounts, koopzegels bought and payment for one receipt, with its total. |
 
 </details>
 
 ### Limitations
 
 - **Delivery orders can't be started through the API.** `ah_get_delivery_slots` lists the windows, but booking one, which starts the order, happens in the AH app or on ah.nl. While the order is active, AH doesn't serve the shopping list; the tools say so and point to the order tools.
-- **Ticking off shopping-list items isn't supported:** the API returns no usable item IDs.
 - **Recipes can't be planned in the meal planner:** `ah_get_meal_plan` reads it, but AH's API refuses to add recipes, so planning happens in the AH app.
 - **Your own recipes can't be opened or saved:** `ah_get_saved_recipes` and `ah_get_meal_plan` list them, but only Allerhande recipes work with the other recipe tools.
 - **Limits per call:** at most 99 of a product, 50 items, 100 characters for a free-text item, list name or recipe category name, and details for 20 products.

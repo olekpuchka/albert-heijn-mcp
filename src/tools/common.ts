@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { type AhClient, getMember, hasStatus, isUnauthorized } from "../ahapi/index.ts";
+import { type AhClient, getMember, hasStatus, isUnauthorized, productsByIds, productUrl } from "../ahapi/index.ts";
 import { BrowserLogin } from "../auth/browser.ts";
 import { NotLoggedInError, type Session, SessionExpiredError } from "../auth/session.ts";
 import { DamagedTokensError } from "../auth/tokens.ts";
@@ -95,7 +95,10 @@ export function text(value: string): CallToolResult {
 export function structured(data: Record<string, unknown>, message?: string): CallToolResult {
   // AH sends null for some missing values; as "absent" they fit the optional fields of the output schemas.
   const json = JSON.stringify(data, (_key, value: unknown) => (value === null ? undefined : value), 2);
-  return { content: [{ type: "text", text: message ?? json }], structuredContent: JSON.parse(json) as Record<string, unknown> };
+  const content: CallToolResult["content"] = [{ type: "text", text: message ?? json }];
+  // Next to the data as well as in the tool description: models forget a hint they read long before they reply.
+  if (message === undefined && json.includes('"url": ')) content.push({ type: "text", text: LINK_HINT });
+  return { content, structuredContent: JSON.parse(json) as Record<string, unknown> };
 }
 
 /** Errors can quote AH; enough of that to explain the error, not a whole error page. */
@@ -128,7 +131,7 @@ export function addTool<Shape extends z.ZodRawShape>(
     def.name,
     {
       title: def.title,
-      description: def.description + (hasUrl(def.output) ? LINK_HINT : ""),
+      description: def.description + (hasUrl(def.output) ? ` ${LINK_HINT}` : ""),
       inputSchema: def.input ?? ({} as Shape),
       outputSchema: def.output,
       annotations: annotations(def.title, def.kind),
@@ -138,8 +141,29 @@ export function addTool<Shape extends z.ZodRawShape>(
   );
 }
 
-/** Appended to tools whose results have ah.nl links; tool descriptions reach the model in every client. */
-const LINK_HINT = " When you mention a product or recipe from the result, link its name to its url.";
+/** For tools whose results have ah.nl links; tool descriptions and results reach the model in every client. */
+const LINK_HINT =
+  "In your reply, make the name of every product, recipe and offer from the result a clickable Markdown link " +
+  "to its url, [name](url), also in lists and tables.";
+
+/** A Markdown link, for text results. */
+export function link(name: string, url: string): string {
+  return `[${name.replace(/[[\]\\]/g, "\\$&")}](${url})`;
+}
+
+/**
+ * Links to the products with these ids, for confirmations. The names are cosmetic: if AH doesn't send
+ * them, after a change that did succeed, the links say "Product <id>".
+ */
+export async function productLinks(c: AhClient, ids: number[]): Promise<Map<number, string>> {
+  const titles = new Map<number, string>();
+  try {
+    for (const p of await productsByIds(c, ids)) titles.set(p.webshopId, p.title);
+  } catch {
+    // Linked by id.
+  }
+  return new Map(ids.map((id) => [id, link(titles.get(id) ?? `Product ${id}`, productUrl(id, titles.get(id)))]));
+}
 
 /** Reports whether results of this output shape include a url field anywhere. */
 function hasUrl(output: z.ZodRawShape | undefined): boolean {

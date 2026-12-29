@@ -62,6 +62,10 @@ export interface GraphqlProduct {
     /** The bonus deal, e.g. "2 voor 1.19"; null if none. */
     discount?: { description?: string | null } | null;
   };
+  /** Only in queries that ask for it. */
+  imagePack?: { small?: { url: string } | null }[] | null;
+  /** Only in queries that ask for it: labels such as NUTRISCORE_B. */
+  icons?: string[] | null;
 }
 
 export function fromGraphqlProduct(p: GraphqlProduct): Product {
@@ -78,6 +82,8 @@ export function fromGraphqlProduct(p: GraphqlProduct): Product {
     // Multi-buy deals ("2 voor 1.19") keep the regular price, so the deal itself marks a bonus.
     isBonus: Boolean(deal) || (now !== undefined && was !== undefined && now < was),
     bonusMechanism: deal?.description,
+    nutriscore: p.icons?.map((i) => /^NUTRISCORE_([A-E])$/.exec(i)?.[1]).find(Boolean),
+    images: p.imagePack?.flatMap((i) => (i.small ? [{ url: i.small.url, width: 200, height: 200 }] : [])),
   };
 }
 
@@ -100,6 +106,8 @@ export interface SearchOptions {
   sort?: SearchSort;
   /** Only products in this category (see getSubcategories, TOP_CATEGORIES); with an empty query, the whole category. */
   categoryId?: number;
+  /** Only products the member bought before (AH's "Eerder gekocht"); with an empty query, all of them. */
+  previouslyBought?: boolean;
 }
 
 /** Largest page AH serves. */
@@ -119,6 +127,7 @@ function searchPage(c: AhClient, params: URLSearchParams): Promise<SearchRespons
 
 /** Searches by keyword; returns at most size products. */
 export async function searchProducts(c: AhClient, query: string, size: number, opts: SearchOptions = {}): Promise<Product[]> {
+  if (opts.previouslyBought) return searchPreviouslyBought(c, query, size, opts);
   const properties = opts.properties ?? [];
   // AH takes one filter per request (repeated ones get mixed up), so bonus plus properties is filtered here.
   const filterBonus = Boolean(opts.bonus) && properties.length > 0;
@@ -143,6 +152,62 @@ export async function searchProducts(c: AhClient, query: string, size: number, o
     products = products.filter(price).sort((a, b) => dir * (price(a) - price(b)));
   }
   return products.slice(0, size);
+}
+
+/** Bought products fetched per search; ah.nl asks for as many. */
+const MAX_BOUGHT = 1000;
+
+/** Products the member bought before that match; without a query, the most bought first. */
+async function boughtProducts(c: AhClient, search: string, opts: SearchOptions = {}): Promise<Product[]> {
+  const query = `query PreviouslyBought($input: ProductSearchInput!) {
+  productSearch(input: $input) { products { ${GRAPHQL_PRODUCT_FIELDS} icons } }
+}`;
+  const input = {
+    query: search,
+    previouslyBought: true,
+    size: MAX_BOUGHT,
+    taxonomyId: opts.categoryId,
+    // AH combines these with AND.
+    properties: opts.properties?.length ? opts.properties : undefined,
+    bonus: opts.bonus ? "ALL" : undefined,
+  };
+  const data = await c.graphql<{ productSearch: { products: GraphqlProduct[] | null } | null }>(query, { input });
+  return (data.productSearch?.products ?? []).map(fromGraphqlProduct);
+}
+
+/** searchProducts among the products the member bought before. AH can't sort these, so that happens here. */
+async function searchPreviouslyBought(c: AhClient, query: string, size: number, opts: SearchOptions): Promise<Product[]> {
+  const byFrequency = opts.sort === "PURCHASE_FREQUENCY";
+  const [matches, mostBought] = await Promise.all([boughtProducts(c, query, opts), byFrequency ? boughtProducts(c, "") : []]);
+  // The first size products in full (images, unit price). AH leaves out the ones it no longer sells, so go on until there are enough.
+  const first = async (products: Product[]) => {
+    const found: Product[] = [];
+    const ids = products.map((p) => p.webshopId);
+    for (let i = 0; i < ids.length && found.length < size; i += PRODUCT_IDS_BATCH) {
+      found.push(...(await productsByIds(c, ids.slice(i, i + PRODUCT_IDS_BATCH))));
+    }
+    return found.slice(0, size);
+  };
+  switch (opts.sort) {
+    case "PRICELOWHIGH":
+    case "PRICEHIGHLOW": {
+      const price = (p: Product) => p.currentPrice || p.priceBeforeBonus || 0;
+      const dir = opts.sort === "PRICELOWHIGH" ? 1 : -1;
+      return first(matches.filter(price).sort((a, b) => dir * (price(a) - price(b))));
+    }
+    case "PURCHASE_FREQUENCY": {
+      const rank = new Map(mostBought.map((p, i) => [p.webshopId, i]));
+      const rankOf = (p: Product) => rank.get(p.webshopId) ?? rank.size;
+      return first(matches.sort((a, b) => rankOf(a) - rankOf(b)));
+    }
+    case "NUTRISCORE": {
+      // Products without a score come last.
+      const score = (p: Product) => p.nutriscore ?? "Z";
+      return first(matches.sort((a, b) => score(a).localeCompare(score(b))));
+    }
+    default:
+      return first(matches);
+  }
 }
 
 /** Ids per productsByIds call that keep the request URL a safe length. */

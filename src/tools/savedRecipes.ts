@@ -4,14 +4,14 @@ import {
   createRecipeCategory,
   deleteRecipeCategory,
   getRecipeCategories,
-  getRecipeTitle,
+  getRecipePage,
   GraphQLError,
   type RecipeCategory,
   recipeUrl,
   type SavedRecipe,
   setRecipeCategories,
 } from "../ahapi/index.ts";
-import { addAuthedTool, confirmInput, itemText, structured, text, type ToolContext, wrapError } from "./common.ts";
+import { addAuthedTool, confirmInput, itemText, link, structured, text, type ToolContext, wrapError } from "./common.ts";
 import { recipeIdInput } from "./recipes.ts";
 const categoryIds = z
   .array(z.number().int())
@@ -123,9 +123,9 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
     },
     (c, args) => serialized(async () => {
       if (args.recipe_id <= 0) throw new Error("recipe_id must be a positive recipe id");
-      const [title, categories] = await Promise.all([
+      const [page, categories] = await Promise.all([
         // AH saves any id, so check that the recipe exists first. Its error is redacted, usually an unknown id.
-        getRecipeTitle(c, args.recipe_id).catch((err: unknown) => {
+        getRecipePage(c, args.recipe_id).catch((err: unknown) => {
           // Other failures (network, timeouts, HTTP errors) say nothing about the id.
           const unknownId = err instanceof GraphQLError || (err instanceof Error && err.message.endsWith("not found"));
           throw wrapError(`could not get recipe ${args.recipe_id}${unknownId ? "; check the id" : ""}`, err);
@@ -138,7 +138,7 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       checkCategoryIds(categories, wanted);
       const current = categoriesOf(categories, args.recipe_id);
       const added = wanted.filter((id) => !current.includes(id));
-      const what = title ? `"${title}"` : `recipe ${args.recipe_id}`;
+      const what = link(page.title ?? `recipe ${args.recipe_id}`, page.url);
       if (added.length === 0) return text(`${what} is already saved in ${names(categories, wanted)}.`);
       await setRecipeCategories(c, args.recipe_id, "A", [...current, ...added]);
       return text(`Saved ${what} in ${names(categories, added)}.`);
@@ -160,10 +160,10 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       if (args.recipe_id <= 0) throw new Error("recipe_id must be a positive recipe id");
       const only = args.category_ids;
       if (only?.length === 0) throw new Error("category_ids is empty; leave it out to remove the recipe from every category");
-      const [categories, title] = await Promise.all([
+      const [categories, page] = await Promise.all([
         getRecipeCategories(c, { titles: false }),
         // Only for the message: an unpublished recipe can still be unsaved.
-        getRecipeTitle(c, args.recipe_id).catch(() => undefined),
+        getRecipePage(c, args.recipe_id).catch(() => undefined),
       ]);
       if (only) checkCategoryIds(categories, only);
       const current = categoriesOf(categories, args.recipe_id);
@@ -172,7 +172,7 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       if (from.length === 0) throw new Error(`recipe ${args.recipe_id} is not in those categories; it is in ${names(categories, current)}`);
       const remaining = current.filter((id) => !from.includes(id));
       await setRecipeCategories(c, args.recipe_id, "A", remaining);
-      const what = title ? `"${title}"` : `recipe ${args.recipe_id}`;
+      const what = page ? link(page.title ?? `recipe ${args.recipe_id}`, page.url) : `recipe ${args.recipe_id}`;
       return text(
         remaining.length
           ? `Removed ${what} from ${names(categories, from)}; it is still saved in ${names(categories, remaining)}.`

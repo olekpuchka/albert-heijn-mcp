@@ -185,8 +185,8 @@ export function registerBonusTools(server: McpServer, ctx: ToolContext): void {
         period: period.describe("Bonus week of the offers: 'current' (default) or 'next'"),
       },
       output: {
-        activated: z.array(z.object({ id: z.string(), title: z.string() })),
-        already_active: z.array(z.object({ id: z.string(), title: z.string() })),
+        activated: z.array(offerRef),
+        already_active: z.array(offerRef),
         failed: z.array(z.object({ id: z.string(), title: z.string().optional(), error: z.string() })),
         activated_count: z.number(),
         max_activations: z.number().optional(),
@@ -215,7 +215,7 @@ export function registerBonusTools(server: McpServer, ctx: ToolContext): void {
         );
       }
 
-      const activated: { id: string; title: string }[] = [];
+      const activated: z.infer<typeof offerRef>[] = [];
       const failed: { id: string; title?: string; error: string }[] = [];
       // One at a time: AH counts activations against the weekly limit. Errors are caught here, not thrown,
       // so the offers already activated (which can't be undone) are always reported.
@@ -228,7 +228,7 @@ export function registerBonusTools(server: McpServer, ctx: ToolContext): void {
         try {
           // withRetry retries only a 429, which AH answers without activating.
           await withRetry("ah_activate_personal_offer", () => activatePersonalOffer(c, o));
-          activated.push({ id: o.id, title: o.title });
+          activated.push(refOffer(o));
           activatedCount++;
         } catch (err) {
           const message = (err as Error).message;
@@ -238,7 +238,7 @@ export function registerBonusTools(server: McpServer, ctx: ToolContext): void {
       }
       return structured({
         activated,
-        already_active: wanted.filter((o) => o.activated).map((o) => ({ id: o.id, title: o.title })),
+        already_active: wanted.filter((o) => o.activated).map(refOffer),
         failed,
         activated_count: activatedCount,
         max_activations: box.maxActivations,
@@ -249,6 +249,14 @@ export function registerBonusTools(server: McpServer, ctx: ToolContext): void {
 
 /** More than AH has ever allowed per week; AH's own limit is checked per call. */
 const MAX_ACTIVATIONS = 20;
+
+/** A personal offer in the result of an activation. */
+const offerRef = z.object({ id: z.string(), title: z.string(), url: z.string() });
+
+/** The offer's product, or the page listing its products. */
+const offerUrl = (o: PersonalOffer) => (o.product ? productUrl(o.product.id, o.product.title) : bonusGroupUrl(o.id));
+
+const refOffer = (o: PersonalOffer): z.infer<typeof offerRef> => ({ id: o.id, title: o.title, url: offerUrl(o) });
 
 const personalOfferView = z.object({
   id: z.string(),
@@ -274,7 +282,7 @@ function viewPersonalOffer(o: PersonalOffer): z.infer<typeof personalOfferView> 
   return {
     id: o.id,
     title: o.title,
-    url: o.product ? productUrl(o.product.id, o.product.title) : bonusGroupUrl(o.id),
+    url: offerUrl(o),
     status: o.activated ? "activated" : "available",
     category: o.category,
     product_id: o.product?.id,

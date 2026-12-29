@@ -26,8 +26,8 @@ export async function getReceipts(c: AhClient, limit: number, offset = 0): Promi
 
 export interface Receipt {
   id: string;
-  /** total excludes deposit (statiegeld), which AH lists per line. */
-  items: { name: string; quantity: number; unitPrice?: number; total: number; deposit?: number }[];
+  /** posId as in ReceiptLine; total excludes deposit (statiegeld), which AH lists per line. */
+  items: { posId?: number; name: string; quantity: number; unitPrice?: number; total: number; deposit?: number }[];
   discounts: { name: string; amount: number }[];
   /** Koopzegels (savings stamps) bought at the till. */
   stamps?: { quantity: number; amount: number };
@@ -40,7 +40,7 @@ export async function getReceipt(c: AhClient, id: string): Promise<Receipt> {
   const query = `query Receipt($id: String!) {
   posReceiptDetails(id: $id) {
     id
-    products { name quantity price { amount } amount { amount } deposit { amount } }
+    products { id name quantity price { amount } amount { amount } deposit { amount } }
     discounts { name amount { amount } }
     stamps { quantity amount { amount } }
     payments { method amount { amount } }
@@ -51,7 +51,7 @@ export async function getReceipt(c: AhClient, id: string): Promise<Receipt> {
   const { posReceiptDetails: d } = await c.graphql<{
     posReceiptDetails: {
       id: string;
-      products?: { name: string; quantity: number; price?: Money; amount?: Money; deposit?: Money }[] | null;
+      products?: { id?: number | null; name: string; quantity: number; price?: Money; amount?: Money; deposit?: Money }[] | null;
       discounts?: { name: string; amount?: Money }[] | null;
       stamps?: { quantity?: number | null; amount?: Money } | null;
       payments?: { method: string; amount?: Money }[] | null;
@@ -61,6 +61,7 @@ export async function getReceipt(c: AhClient, id: string): Promise<Receipt> {
   return {
     id: d.id,
     items: (d.products ?? []).map((p) => ({
+      posId: p.id && p.id > 0 ? p.id : undefined,
       name: p.name,
       quantity: p.quantity,
       unitPrice: p.price?.amount,

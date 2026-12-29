@@ -14,6 +14,7 @@ import {
   itemText,
   orDefault,
   productItems,
+  productLinks,
   structured,
   text,
   type ToolContext,
@@ -61,7 +62,8 @@ export function registerFavoriteListTools(server: McpServer, ctx: ToolContext): 
       for (const it of args.items) if (it.product_id > 0) quantities.set(it.product_id, orDefault(it.quantity, 1));
       if (quantities.size === 0) throw new Error("no valid items provided");
       await addToFavoriteList(c, args.list_id, quantities);
-      return text(`Added ${quantities.size} item(s) to favorite list ${args.list_id}.`);
+      const links = await productLinks(c, [...quantities.keys()]);
+      return text(`Added to favorite list ${args.list_id}:\n- ${[...quantities].map(([id, qty]) => `${links.get(id)} (x${qty})`).join("\n- ")}`);
     },
   );
 

@@ -5,23 +5,29 @@ export interface Store {
   name: string;
   storeType?: string;
   address?: { street?: string; houseNumber?: string; postalCode?: string; city?: string };
+  /** Only if asked for. Per week from Monday (this one and the next); openingHour is null on days the store is closed. */
+  openingDays?: { date: string; openingHour?: { openFrom: string; openUntil: string } | null }[][] | null;
 }
 
-/** Stores nearest to a Dutch postal code. */
-export async function searchStores(c: AhClient, postalCode: string): Promise<Store[]> {
+const storeFields = (hours: boolean) =>
+  "id name storeType address { street houseNumber postalCode city }" +
+  (hours ? " openingDays { date openingHour { openFrom openUntil } }" : "");
+
+/** Stores nearest to a Dutch postal code; hours adds openingDays. */
+export async function searchStores(c: AhClient, postalCode: string, hours = false): Promise<Store[]> {
   const query = `query SearchStores($filter: StoresFilterInput) {
   storesSearch(filter: $filter, limit: 5) {
-    result { id name storeType address { street houseNumber postalCode city } }
+    result { ${storeFields(hours)} }
   }
 }`;
   const data = await c.graphql<{ storesSearch: { result: Store[] | null } }>(query, { filter: { postalCode } });
   return data.storesSearch.result ?? [];
 }
 
-/** The member's favourite store, as set in the AH app, or undefined if none is set. */
-export async function favouriteStore(c: AhClient): Promise<Store | undefined> {
+/** The member's favourite store, as set in the AH app, or undefined if none is set; hours adds openingDays. */
+export async function favouriteStore(c: AhClient, hours = false): Promise<Store | undefined> {
   const query = `query FavouriteStore {
-  storesFavouriteStore { id name storeType address { street houseNumber postalCode city } }
+  storesFavouriteStore { ${storeFields(hours)} }
 }`;
   const data = await c.graphql<{ storesFavouriteStore: Store | null }>(query);
   return data.storesFavouriteStore?.id ? data.storesFavouriteStore : undefined;
