@@ -34,6 +34,7 @@ jobs:
           done
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - run: npm run lint
+      - run: npm test
       - run: npm run build
       # One fixed name, so releases/latest/download/albert-heijn-mcp.tgz always works; the tag in the URL picks a version.
       - name: Pack

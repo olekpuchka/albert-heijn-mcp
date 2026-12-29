@@ -473,6 +473,7 @@ cd albert-heijn-mcp
 npm ci
 npm run build    # compile to dist/
 npm run lint     # type-check
+npm test         # tests, without a login or network
 ```
 
 Run it from the checkout with `node dist/index.js`, or use `/path/to/albert-heijn-mcp/dist/index.js` as the argument in your client's config with `node` as the command.
@@ -484,10 +485,13 @@ Run it from the checkout with `node dist/index.js`, or use `/path/to/albert-heij
 | [`src/auth/`](src/auth) | Login window, login code exchange, token storage and refresh |
 | [`src/server/`](src/server) | Streamable HTTP transport and OAuth login |
 | [`src/tools/`](src/tools) | The MCP tools, one file per area |
+| [`test/`](test), [`scripts/`](scripts) | Tests with a fake Albert Heijn, and scripts that use the real one |
+| [`AGENTS.md`](AGENTS.md), [`docs/ah-api.md`](docs/ah-api.md) | How to work on this project, for coding agents and people, and notes on AH's API |
+| [`.agents/`](.agents), [`.claude/`](.claude) | The `release` skill for coding agents |
 | [`deploy/`](deploy) | systemd unit, shipped in the package |
 | [`manifest.json`](manifest.json), [`.mcpbignore`](.mcpbignore) | Manifest of the `.mcpb` bundle, and the files it leaves out |
 | [`listing/`](listing) | Name, descriptions and icon to use in connector settings and app directories ([how](listing/README.md)) |
-| [`.github/`](.github) | CI, release workflow, Dependabot and the pinned `mcp-publisher` install |
+| [`.github/`](.github) | CI, release workflow and the pinned `mcp-publisher` install |
 | [`assets/`](assets) | Logo for this README and the server icon shown by MCP clients |
 
 The only runtime dependencies are the official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) and Zod, which the SDK uses for tool schemas.
@@ -498,7 +502,7 @@ To call tools by hand, use the [MCP Inspector](https://github.com/modelcontextpr
 npx @modelcontextprotocol/inspector node dist/index.js
 ```
 
-Before deploying a change, run a quick check against a real account: log in, search for `melk`, add a product to your shopping list and remove it again, then view your cart and orders.
+Before deploying a change, check it against a real account: log in with `node dist/index.js login`, then run `npm run check:live`. It calls the read-only tools and prints only counts. With `npm run check:live -- --write` it also changes your shopping list, saved recipes and favourite lists, using temporary items that it removes again.
 
 To release, set the new version with `npm version 1.2.3 --no-git-tag-version` and in both places in [`server.json`](server.json) and in [`manifest.json`](manifest.json), merge it to `main`, and push a tag: `git tag v1.2.3 && git push origin v1.2.3`. Only repository admins can create `v*` tags. The [release workflow](.github/workflows/release.yml) checks that the versions match, builds the package, attaches it to the GitHub release as `albert-heijn-mcp.tgz` together with the `albert-heijn-mcp.mcpb` bundle, and stages the package on npm through [trusted publishing](https://docs.npmjs.com/trusted-publishers), so no npm token is stored. Approve the staged version on npmjs.com (or with `npm stage approve`) to make it live; the workflow then updates the [MCP Registry](https://registry.modelcontextprotocol.io) entry. The release starts without notes; write them on GitHub.
 

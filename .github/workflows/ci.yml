@@ -24,6 +24,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Type-check
         run: npm run lint
+      - name: Test
+        run: npm test
       - name: Build
         run: npm run build
       - name: Validate manifest.json for the .mcpb bundle
