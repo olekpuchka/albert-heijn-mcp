@@ -5,7 +5,8 @@ runs:
   steps:
     # It runs with the workflow's credentials, so it is pinned to a version and checksum. To update,
     # pick a release of modelcontextprotocol/registry and take the sha256 of mcp-publisher_linux_amd64.tar.gz.
-    - shell: bash
+    - name: Download and verify mcp-publisher
+      shell: bash
       env:
         VERSION: v1.8.55
         SHA256: 7c9f89c22990dc13766590bf4f7141973c4e094e31a8a0e563e02b8d2ed8458f

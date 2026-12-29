@@ -4,44 +4,60 @@ on:
   push:
     tags: ["v*"]
 
+# Each job gets only the access it needs: the tools that build the files can't publish anything.
 permissions:
-  contents: write
-  # npm trusted publishing and the MCP Registry login both prove the publish came from this workflow.
-  id-token: write
+  contents: read
 
 jobs:
-  release:
+  build:
+    name: Test and build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out the code
+        uses: actions/checkout@v7
         with:
           # Later steps don't need git credentials; don't leave the token in .git/config.
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-          registry-url: https://registry.npmjs.org
           # npm advises against caches in release builds.
           package-manager-cache: false
-      # No dependency needs install scripts; skipping them keeps a compromised one from running code here.
-      - run: npm ci --ignore-scripts
-      - name: Check tag matches package.json
+      - name: Check that the tag and all versions match
+        id: version
         run: |
           version=$(node -p 'require("./package.json").version')
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
           for v in $(jq -r '.version, .packages[].version' server.json) $(jq -r .version manifest.json); do
             [ "$v" = "$version" ] || { echo "server.json or manifest.json has version $v, package.json $version"; exit 1; }
           done
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # No dependency needs install scripts; skipping them keeps a compromised one from running code here.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Check types
+        run: npm run lint
+      - name: Run tests
+        run: npm test
+      - name: Build
+        run: npm run build
       # One fixed name, so releases/latest/download/albert-heijn-mcp.tgz always works; the tag in the URL picks a version.
-      - name: Pack
+      - name: Pack the npm package
         run: mv "$(npm pack --silent)" albert-heijn-mcp.tgz
+      # Saved before mcpb runs, whose own dependencies are not pinned, so that can't change the npm package.
+      - name: Save the npm package
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: albert-heijn-mcp.tgz
+          if-no-files-found: error
       # The .mcpb bundle installs in desktop apps with a double-click: the npm package plus the manifest,
       # the larger logo and production dependencies. .mcpbignore leaves out files that never run.
-      - name: Pack .mcpb bundle
+      - name: Pack the .mcpb bundle
         env:
           npm_config_ignore_scripts: "true"
         run: |
@@ -50,36 +66,90 @@ jobs:
           cp assets/logo.png package/assets/
           (cd package && npm ci --omit=dev)
           npx -y @anthropic-ai/mcpb@2.1.2 pack package albert-heijn-mcp.mcpb
+      - name: Save the .mcpb bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: mcpb-bundle
+          path: albert-heijn-mcp.mcpb
+          if-no-files-found: error
+
+  publish:
+    name: Publish to GitHub and npm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      # npm trusted publishing: proves that the publish comes from this workflow.
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Get the built files
+        uses: actions/download-artifact@v8
+        with:
+          path: built
+          merge-multiple: true
       # Creates the release, without notes (they are written by hand), unless it already exists (e.g. drafted by hand).
-      - name: Publish GitHub release
+      - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --title "albert-heijn-mcp $VERSION" --notes "" --verify-tag
-          gh release upload "$GITHUB_REF_NAME" albert-heijn-mcp.tgz albert-heijn-mcp.mcpb --clobber
+          gh release upload "$GITHUB_REF_NAME" built/albert-heijn-mcp.tgz built/albert-heijn-mcp.mcpb --clobber
       # Trusted publishing: npm accepts this workflow's OIDC identity, so no token is stored, and adds
       # provenance. The version is only staged: it goes live once the maintainer approves it on npmjs.com
       # (or with `npm stage approve`). A version already on npm is skipped.
-      - name: Stage on npm
+      - name: Stage the package on npm
         run: |
           if [ "$(npm view "albert-heijn-mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
             echo "albert-heijn-mcp $VERSION is already on npm"
           else
-            npm stage publish albert-heijn-mcp.tgz --access public
+            npm stage publish ./built/albert-heijn-mcp.tgz --access public
           fi
-      - uses: ./.github/actions/mcp-publisher
+
+  registry:
+    name: Update the MCP Registry
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # The MCP Registry login proves that the update comes from this workflow.
+      id-token: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # The registry checks that the version is on npm and its mcpName matches server.json, so this waits
-      # for the approval; if it takes longer, re-run this job from the Actions tab.
-      - name: Publish to the MCP Registry
+      # for the approval; if it takes longer, re-run the failed job from the Actions tab.
+      - name: Wait for the approval on npm
         timeout-minutes: 35
         run: |
+          on_npm() { [ "$(npm view "albert-heijn-mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; }
           for _ in $(seq 60); do
-            [ "$(npm view "albert-heijn-mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ] && break
+            on_npm && exit
             echo "waiting for albert-heijn-mcp $VERSION to be approved on npm..."
             sleep 30
           done
-          [ "$(npm view "albert-heijn-mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ] ||
-            { echo "albert-heijn-mcp $VERSION is not on npm yet; approve it, then re-run this job"; exit 1; }
+          on_npm || { echo "albert-heijn-mcp $VERSION is not on npm yet; approve it, then re-run this job"; exit 1; }
+      - name: Install mcp-publisher
+        uses: ./.github/actions/mcp-publisher
+      - name: Publish to the MCP Registry
+        run: |
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish

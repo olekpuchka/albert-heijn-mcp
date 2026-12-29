@@ -54,7 +54,7 @@ Then ask for a yes to commit, push, tag and publish the notes. That yes covers s
 2. Wait for CI on that commit: `gh run list --commit <sha>` gives the run id, `gh run watch <id> --exit-status` waits for it. If it fails, stop and report.
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`
 4. The release workflow creates the GitHub release without notes. As soon as it exists, add them: `gh release edit vX.Y.Z --notes-file <file>`. A release is not finished without its notes.
-5. Tell the maintainer to approve the package on npmjs.com. The workflow waits about half an hour for that and then updates the MCP Registry; if it gave up, re-run the job.
+5. Tell the maintainer to approve the package on npmjs.com. The workflow waits about half an hour for that and then updates the MCP Registry; if it gave up, re-run the failed job: `gh run rerun <id> --failed`.
 
 ## 7. Confirm
 
