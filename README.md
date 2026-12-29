@@ -363,7 +363,7 @@ node dist/index.js login [--remote]
 
 These are what your assistant uses behind the scenes; you don't call them yourself. Read-only tools are marked as such, so apps can run them without asking. Tools that remove data are marked destructive, so apps ask for confirmation first.
 
-Tools that return data also return it as [structured output](https://modelcontextprotocol.io/specification/2025-06-18/server/tools#structured-content) with a declared schema, for clients that use it. Products and recipes in tool results include a `url` to their page on ah.nl, and the server asks the assistant to make their names clickable links to it. Whether links are clickable depends on the app.
+Tools that return data also return it as [structured output](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content) with a declared schema, for clients that use it. Products and recipes in tool results include a `url` to their page on ah.nl, and the server asks the assistant to make their names clickable links to it. Whether links are clickable depends on the app.
 
 <details>
 <summary><b>Account</b></summary>
@@ -488,13 +488,13 @@ Run it from the checkout with `node dist/index.js`, or use `/path/to/albert-heij
 | [`test/`](test), [`scripts/`](scripts) | Tests with a fake Albert Heijn, and scripts that use the real one |
 | [`AGENTS.md`](AGENTS.md), [`docs/ah-api.md`](docs/ah-api.md) | How to work on this project, for coding agents and people, and notes on AH's API |
 | [`.agents/`](.agents), [`.claude/`](.claude) | The `release` skill for coding agents |
-| [`deploy/`](deploy) | systemd unit, shipped in the package |
+| [`deploy/`](deploy) | systemd unit, shipped in the package, and a startup script for JustRunMyApp |
 | [`manifest.json`](manifest.json), [`.mcpbignore`](.mcpbignore) | Manifest of the `.mcpb` bundle, and the files it leaves out |
 | [`listing/`](listing) | Name, descriptions and icon to use in connector settings and app directories ([how](listing/README.md)) |
 | [`.github/`](.github) | CI, release workflow and the pinned `mcp-publisher` install |
 | [`assets/`](assets) | Logo for this README and the server icon shown by MCP clients |
 
-The only runtime dependencies are the official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) and Zod, which the SDK uses for tool schemas.
+The only runtime dependencies are the official [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) (its server package and Node.js adapter) and Zod, which the SDK uses for tool schemas. The server speaks MCP 2026-07-28 and, for apps that don't support it yet, the 2025 versions.
 
 To call tools by hand, use the [MCP Inspector](https://github.com/modelcontextprotocol/inspector):
 

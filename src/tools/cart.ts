@@ -1,7 +1,7 @@
 // "Cart" tools act on the active delivery order. Before a delivery slot is
 // chosen, the AH app's basket is the shopping list.
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   type AhClient,

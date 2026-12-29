@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   createRecipeCategory,
@@ -11,10 +11,11 @@ import {
   type SavedRecipe,
   setRecipeCategories,
 } from "../ahapi/index.ts";
-import { addAuthedTool, confirmInput, itemText, link, structured, text, type ToolContext, wrapError } from "./common.ts";
+import { addAuthedTool, changeQueue, confirmInput, itemText, link, MAX_ITEMS, structured, text, type ToolContext, wrapError } from "./common.ts";
 import { recipeIdInput } from "./recipes.ts";
 const categoryIds = z
   .array(z.number().int())
+  .max(MAX_ITEMS)
   .optional()
   .describe("Category ids from ah_get_saved_recipes; the default category (Mijn Favorieten) has id 0");
 
@@ -68,18 +69,8 @@ function names(categories: RecipeCategory[], ids: number[]): string {
   return ids.map((id) => `"${categories.find((cat) => cat.id === id)?.name ?? id}"`).join(", ");
 }
 
-/** The last saved-recipe change in flight; the server serves one AH account. */
-let pending: Promise<unknown> = Promise.resolve();
-
-/**
- * Runs fn after earlier changes to the saved recipes: each reads the categories and writes back a whole
- * assignment, so two at once (e.g. parallel tool calls) would undo each other.
- */
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = pending.then(fn, fn);
-  pending = run.catch(() => {});
-  return run;
-}
+/** For changes to the saved recipes: each reads the categories and writes back a whole assignment. */
+const savedRecipeChanges = changeQueue();
 
 /** Throws unless every id is one of the member's categories. */
 function checkCategoryIds(categories: RecipeCategory[], ids: number[]): void {
@@ -116,12 +107,13 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       name: "ah_save_recipe",
       title: "Albert Heijn: Save Recipe",
       kind: "additive",
+      queue: savedRecipeChanges,
       description:
         "Save an Allerhande recipe to the user's saved recipes, in 'Mijn Favorieten' or in the categories given; " +
         "it stays in any categories it is already in.",
       input: { recipe_id: recipeIdInput, category_ids: categoryIds },
     },
-    (c, args) => serialized(async () => {
+    async (c, args) => {
       if (args.recipe_id <= 0) throw new Error("recipe_id must be a positive recipe id");
       const [page, categories] = await Promise.all([
         // AH saves any id, so check that the recipe exists first. Its error is redacted, usually an unknown id.
@@ -142,7 +134,7 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       if (added.length === 0) return text(`${what} is already saved in ${names(categories, wanted)}.`);
       await setRecipeCategories(c, args.recipe_id, "A", [...current, ...added]);
       return text(`Saved ${what} in ${names(categories, added)}.`);
-    }),
+    },
   );
 
   addAuthedTool(
@@ -152,11 +144,12 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       name: "ah_unsave_recipe",
       title: "Albert Heijn: Remove Saved Recipe",
       kind: "destructive",
+      queue: savedRecipeChanges,
       description:
         "Remove an Allerhande recipe from the user's saved recipes: from every category, or only from the categories given.",
       input: { recipe_id: recipeIdInput, category_ids: categoryIds.describe("Only remove it from these categories (default: all); category ids from ah_get_saved_recipes, Mijn Favorieten has id 0") },
     },
-    (c, args) => serialized(async () => {
+    async (c, args) => {
       if (args.recipe_id <= 0) throw new Error("recipe_id must be a positive recipe id");
       const only = args.category_ids;
       if (only?.length === 0) throw new Error("category_ids is empty; leave it out to remove the recipe from every category");
@@ -178,7 +171,7 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
           ? `Removed ${what} from ${names(categories, from)}; it is still saved in ${names(categories, remaining)}.`
           : `Removed ${what} from your saved recipes.`,
       );
-    }),
+    },
   );
 
   addAuthedTool(
@@ -208,12 +201,13 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       name: "ah_delete_recipe_category",
       title: "Albert Heijn: Delete Recipe Category",
       kind: "destructive",
+      queue: savedRecipeChanges,
       description:
         "Delete a category of saved recipes. Recipes that are in no other category are no longer saved. " +
         'Irreversible — requires confirm="yes". Mijn Favorieten can\'t be deleted. Get category_id from ah_get_saved_recipes.',
       input: { category_id: z.number().int().describe("Category id from ah_get_saved_recipes"), ...confirmInput },
     },
-    (c, args) => serialized(async () => {
+    async (c, args) => {
       if (args.confirm !== "yes") throw new Error('confirm must be "yes" to delete the category');
       const categories = await getRecipeCategories(c, { titles: false });
       // AH reports success for an unknown id, so look it up first.
@@ -225,6 +219,6 @@ export function registerSavedRecipeTools(server: McpServer, ctx: ToolContext): v
       await deleteRecipeCategory(c, cat.id);
       const unsaved = lost ? ` Recipes in no other category, so no longer saved: ${lost}.` : "";
       return text(`Deleted recipe category "${cat.name}" with ${count(cat.recipes.length, "recipe")}.${unsaved}`);
-    }),
+    },
   );
 }

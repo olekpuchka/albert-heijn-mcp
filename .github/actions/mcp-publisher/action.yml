@@ -8,8 +8,8 @@ runs:
     - name: Download and verify mcp-publisher
       shell: bash
       env:
-        VERSION: v1.8.55
-        SHA256: 7c9f89c22990dc13766590bf4f7141973c4e094e31a8a0e563e02b8d2ed8458f
+        VERSION: v1.8.57
+        SHA256: c007e0a40e2d147930cdfaa59183643c8107918a84bf11654fc965901a46530a
       run: |
         curl -fsSLo mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/mcp-publisher_linux_amd64.tar.gz"
         echo "$SHA256  mcp-publisher.tar.gz" | sha256sum -c

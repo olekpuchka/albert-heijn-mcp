@@ -1,5 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, McpServer, ServerContext, ToolAnnotations } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type AhClient, getMember, hasStatus, isUnauthorized, productsByIds, productUrl } from "../ahapi/index.ts";
 import { BrowserLogin } from "../auth/browser.ts";
@@ -83,6 +82,8 @@ interface ToolDef<Shape extends z.ZodRawShape> {
   input?: Shape;
   /** Shape of the structured result of a successful call; clients get it as outputSchema. */
   output?: z.ZodRawShape;
+  /** For a change that must wait for earlier ones, see changeQueue. */
+  queue?: ChangeQueue;
 }
 
 type Args<Shape extends z.ZodRawShape> = z.infer<z.ZodObject<Shape>>;
@@ -94,10 +95,11 @@ export function text(value: string): CallToolResult {
 /** A result with structured data, also sent as JSON text for clients without structured output; message replaces the text. */
 export function structured(data: Record<string, unknown>, message?: string): CallToolResult {
   // AH sends null for some missing values; as "absent" they fit the optional fields of the output schemas.
-  const json = JSON.stringify(data, (_key, value: unknown) => (value === null ? undefined : value), 2);
+  // Without indentation, which costs the model tokens and tells it nothing.
+  const json = JSON.stringify(data, (_key, value: unknown) => (value === null ? undefined : value));
   const content: CallToolResult["content"] = [{ type: "text", text: message ?? json }];
   // Next to the data as well as in the tool description: models forget a hint they read long before they reply.
-  if (message === undefined && json.includes('"url": ')) content.push({ type: "text", text: LINK_HINT });
+  if (message === undefined && json.includes('"url":')) content.push({ type: "text", text: LINK_HINT });
   return { content, structuredContent: JSON.parse(json) as Record<string, unknown> };
 }
 
@@ -110,16 +112,16 @@ function errorResult(err: unknown): CallToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
-/** Registers a tool. Thrown errors become error results; every call is logged. */
+/** Registers a tool. Thrown errors become error results; every call is logged. signal aborts when the client gives up on the call. */
 export function addTool<Shape extends z.ZodRawShape>(
   server: McpServer,
   def: ToolDef<Shape>,
-  handler: (args: Args<Shape>) => Promise<CallToolResult>,
+  handler: (args: Args<Shape>, signal: AbortSignal) => Promise<CallToolResult>,
 ): void {
-  const callback = async (args: Args<Shape>): Promise<CallToolResult> => {
+  const callback = async (args: Args<Shape>, ctx: ServerContext): Promise<CallToolResult> => {
     const start = Date.now();
     try {
-      const result = await handler(args);
+      const result = await handler(args, ctx.mcpReq.signal);
       log.info("tool call", { tool: def.name, duration_ms: Date.now() - start });
       return result;
     } catch (err) {
@@ -132,8 +134,8 @@ export function addTool<Shape extends z.ZodRawShape>(
     {
       title: def.title,
       description: def.description + (hasUrl(def.output) ? ` ${LINK_HINT}` : ""),
-      inputSchema: def.input ?? ({} as Shape),
-      outputSchema: def.output,
+      inputSchema: z.object(def.input ?? {}),
+      outputSchema: def.output && z.object(def.output),
       annotations: annotations(def.title, def.kind),
     },
     // Typed via Args<Shape> above; the SDK's generic callback type doesn't infer here.
@@ -199,9 +201,13 @@ export function addAuthedTool<Shape extends z.ZodRawShape>(
   server: McpServer,
   ctx: ToolContext,
   def: ToolDef<Shape>,
-  handler: (c: AhClient, args: Args<Shape>) => Promise<CallToolResult>,
+  handler: (c: AhClient, args: Args<Shape>, signal: AbortSignal) => Promise<CallToolResult>,
 ): void {
-  addTool(server, def, (args) => ctx.session.withClient((c) => handler(c, args)));
+  addTool(server, def, (args, signal) => {
+    const run = () => ctx.session.withClient((c) => handler(c, args, signal));
+    // Queued before anything is awaited, so changes run in the order they were called.
+    return def.queue ? def.queue(signal, run) : run();
+  });
 }
 
 export { wrapError } from "../ahapi/index.ts";
@@ -256,6 +262,25 @@ export function formatDate(s: string | undefined, withTime: boolean): string {
 /** ISO 8601 → "HH:MM" in Dutch time. */
 export function formatTime(s: string): string {
   return formatDate(s, true).slice(11);
+}
+
+type ChangeQueue = <T>(signal: AbortSignal, fn: () => Promise<T>) => Promise<T>;
+
+/**
+ * Returns a function that runs changes one after the other. For changes that read something at AH and
+ * write it back: two at once (e.g. parallel tool calls) would undo each other. A change whose signal
+ * aborts while it waits is not made: the client gave up on it, and may already have tried again.
+ */
+export function changeQueue(): ChangeQueue {
+  let last: Promise<unknown> = Promise.resolve();
+  return (signal, fn) => {
+    const run = last.then(() => {
+      if (signal.aborted) throw new Error("cancelled before it started; nothing was changed");
+      return fn();
+    });
+    last = run.catch(() => {});
+    return run;
+  };
 }
 
 /** Up to 3 attempts on rate limiting (429), waiting 1 s then 2 s. */

@@ -1,13 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler, type McpServerFactory } from "@modelcontextprotocol/server";
 import type { HttpOptions } from "../config.ts";
 import { log } from "../log.ts";
 import { OAuth } from "./oauth.ts";
-import { isLoopbackHost, readBody } from "./request.ts";
+import { isLoopbackHost } from "./request.ts";
 
 const MCP_PATH = "/mcp";
-const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const MIN_SECRET_LENGTH = 32;
 
 /** Reports whether url's host is localhost or loopback; an unparsable url is not. */
@@ -16,7 +15,7 @@ function isLocalUrl(url: string): boolean {
 }
 
 /** Serves MCP at /mcp, stateless: each request gets a new server. Resolves once listening. */
-export async function serveHttp(newServer: () => McpServer, opts: HttpOptions): Promise<Server> {
+export async function serveHttp(newServer: McpServerFactory, opts: HttpOptions): Promise<Server> {
   // Anyone who reaches the server acts as the logged-in AH account, and a
   // reverse proxy can make a loopback listener public without the server knowing.
   const { secret } = opts;
@@ -45,6 +44,10 @@ export async function serveHttp(newServer: () => McpServer, opts: HttpOptions): 
   // Clients log in with OAuth; MCP requests carry the access token they get.
   const oauth = new OAuth(opts.baseUrl, MCP_PATH, secret);
 
+  const onerror = (err: Error) => log.warn("MCP request error", { err });
+  // Answers GET and DELETE with 405: without sessions there is nothing to stream or end.
+  const mcp = toNodeHandler(createMcpHandler(newServer, { onerror }), { onerror });
+
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // Checked here rather than in the MCP transport, so it covers the OAuth routes too.
     if (allowedHosts && !allowedHosts.has(req.headers.host ?? "")) {
@@ -62,17 +65,7 @@ export async function serveHttp(newServer: () => McpServer, opts: HttpOptions): 
       res.writeHead(401, { "WWW-Authenticate": challenge }).end("Unauthorized");
       return;
     }
-    const raw = req.method === "POST" ? await readBody(req, MAX_BODY_BYTES) : "";
-    const body: unknown = raw ? JSON.parse(raw) : undefined;
-    const server = newServer();
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    res.on("close", () => {
-      // A rejection here would reach the unhandledRejection handler, which exits.
-      transport.close().catch((err: unknown) => log.warn("closing MCP transport failed", { err }));
-      server.close().catch((err: unknown) => log.warn("closing MCP server failed", { err }));
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res, body);
+    await mcp(req, res);
   };
 
   const httpServer = createServer((req, res) => {

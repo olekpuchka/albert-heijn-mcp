@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { fullName, getMember, getSavings, LOGIN_URL, type Savings } from "../ahapi/index.ts";
 import { openInDefaultBrowser } from "../auth/browser.ts";

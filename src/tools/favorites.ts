@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   addToFavoriteList,
@@ -12,6 +12,7 @@ import {
   addAuthedTool,
   confirmInput,
   itemText,
+  MAX_ITEMS,
   orDefault,
   productItems,
   productLinks,
@@ -77,7 +78,7 @@ export function registerFavoriteListTools(server: McpServer, ctx: ToolContext): 
       description: "Remove products from a named Albert Heijn favorite list. Get list_id from ah_get_favorite_lists.",
       input: {
         list_id: listId,
-        product_ids: z.array(z.number().int()).describe("Product IDs to remove, e.g. [123456, 789012]"),
+        product_ids: z.array(z.number().int()).max(MAX_ITEMS).describe("Product IDs to remove, e.g. [123456, 789012]"),
       },
     },
     async (c, args) => {

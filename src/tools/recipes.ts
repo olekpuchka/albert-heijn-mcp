@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   addProductsToShoppingList,
@@ -14,10 +14,10 @@ import {
   searchRecipes,
 } from "../ahapi/index.ts";
 import { log } from "../log.ts";
-import { addAuthedTool, MAX_QUANTITY, nonFatal, orDefault, parallel, structured, type ToolContext, wrapError } from "./common.ts";
+import { addAuthedTool, MAX_ITEMS, MAX_QUANTITY, nonFatal, orDefault, parallel, structured, type ToolContext, wrapError } from "./common.ts";
 import { pickProduct, plainWords, preferredChoice, sameWord, TAP_WATER, words } from "./matching.ts";
 import { search } from "./products.ts";
-import { listCall } from "./shoppingList.ts";
+import { listCall, listChanges } from "./shoppingList.ts";
 import { productSummary, summarizeProduct } from "./views.ts";
 
 /** Title of a planner entry AH sent without one. */
@@ -302,7 +302,7 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
       input: {
         recipe_id: recipeIdInput,
         servings: z.number().int().optional().describe("Number of servings, as in ah_get_recipe"),
-        skip: z.array(z.string()).optional().describe('Ingredients to leave out, matched by name, e.g. ["knoflook", "rijst"]'),
+        skip: z.array(z.string()).max(MAX_ITEMS).optional().describe('Ingredients to leave out, matched by name, e.g. ["knoflook", "rijst"]'),
         prefer_bonus: z.boolean().optional().describe("Prefer an equally fitting product on bonus that costs no more (default true)"),
         dry_run: z.boolean().optional().describe("Only show the matches; don't add anything"),
       },
@@ -319,7 +319,7 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
         dry_run: z.boolean(),
       },
     },
-    async (c, args) => {
+    async (c, args, signal) => {
       if (args.recipe_id <= 0) throw new Error("recipe_id is required");
       const servings = args.servings && args.servings > 0 ? args.servings : undefined;
       const warnings: string[] = [];
@@ -388,7 +388,8 @@ export function registerRecipeTools(server: McpServer, ctx: ToolContext): void {
         if (uses.length > 1) warnings.push(`${uses.length} ingredients use ${uses[0]!.product.title}: ${quantity} in total, not per ingredient`);
       }
       if (!args.dry_run && quantities.size > 0) {
-        await listCall("failed to add the ingredients", () => addProductsToShoppingList(c, quantities));
+        // Only the change itself waits its turn, not the searches before it.
+        await listChanges(signal, () => listCall("failed to add the ingredients", () => addProductsToShoppingList(c, quantities)));
       }
       return structured({
         recipe: recipe.title,

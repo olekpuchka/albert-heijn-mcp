@@ -2,8 +2,8 @@
 // albert-heijn-mcp: a Model Context Protocol server for the Albert Heijn supermarket API.
 
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { McpServer, type McpServerFactory } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { Session } from "./auth/session.ts";
 import { loadConfig, loadDotEnv, USAGE } from "./config.ts";
 import { closeLog, log, logToFile } from "./log.ts";
@@ -21,6 +21,9 @@ const ICON = {
   mimeType: "image/png",
   sizes: ["128x128"],
 };
+
+/** For clients on MCP 2026-07-28: there every reply repeats the server's details, so not with the whole image in them. */
+const ICON_LINK = { ...ICON, src: "https://raw.githubusercontent.com/olekpuchka/albert-heijn-mcp/main/assets/icon.png" };
 
 /** Sent to clients on connect. */
 const INSTRUCTIONS =
@@ -54,15 +57,15 @@ async function main(): Promise<void> {
   log.info("albert-heijn-mcp", { version });
 
   const ctx = newToolContext(new Session(cfg.tokensPath), cfg);
-  const newServer = () => {
-    const server = new McpServer({ name: "Albert Heijn", version, icons: [ICON] }, { instructions: INSTRUCTIONS });
+  const newServer: McpServerFactory = ({ era }) => {
+    const server = new McpServer({ name: "Albert Heijn", version, icons: [era === "modern" ? ICON_LINK : ICON] }, { instructions: INSTRUCTIONS });
     registerTools(server, ctx);
     return server;
   };
 
   if (cfg.transport === "stdio") {
     log.info("starting server", { transport: "stdio" });
-    await newServer().connect(new StdioServerTransport());
+    serveStdio(newServer, { onerror: (err) => log.warn("MCP connection error", { err }) });
     // The client is gone or stops this server: close a login window first, so it and its temporary
     // profile aren't left behind.
     process.stdin.once("end", () => void ctx.browserLogin.cancel());

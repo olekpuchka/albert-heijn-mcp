@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { registerAccountTools } from "./account.ts";
 import { registerBonusTools } from "./bonus.ts";
 import { registerCartTools } from "./cart.ts";

@@ -8,9 +8,8 @@
 // Never called: logging in or out, activating offers, clearing the shopping list, and anything on an order.
 
 import { isDeepStrictEqual } from "node:util";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolResult, Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 /** Marks everything --write creates, in case a run is cut off before it cleans up. */
 const MARK = "mcp-check";

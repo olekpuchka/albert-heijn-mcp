@@ -20,18 +20,19 @@ Before calling a change done, run lint, tests and build. If it touches `src/ahap
 ## Where things go
 
 - `src/ahapi/`: requests to AH and their types, no MCP. Turns AH's answers into our own shapes.
-- `src/tools/`: the MCP tools, one file per area. `common.ts` has the shared parts: `addAuthedTool`, `structured`, `link`, `nonFatal`.
+- `src/tools/`: the MCP tools, one file per area. `common.ts` has the shared parts: `addAuthedTool`, `structured`, `link`, `nonFatal`, `changeQueue`.
 - `src/tools/matching.ts`: matching recipe ingredients to products.
 - `src/auth/`, `src/server/`: login and tokens; the HTTP transport with its OAuth login.
-- `test/server.ts`: `connect(t, ah)` starts the server with a function that plays AH. A request it doesn't answer fails the test.
+- `test/server.ts`: `connect(t, ah)` starts the server with a function that plays AH. A request it doesn't answer fails the test. `test/http.test.ts` has the HTTP transport with its login, `test/session.test.ts` the stored AH login.
 
 ## Adding or changing a tool
 
 1. Register it with `addAuthedTool`: a `kind` (`readOnly`, `additive` or `destructive`), a description that says when to use it and which tool gives its ids, and an `output` schema for structured results.
 2. Limit what one call can write (`MAX_ITEMS`, `MAX_QUANTITY`, `itemText`). Clearing or deleting in bulk needs `confirm="yes"`.
-3. Return a `url` for every product, recipe and offer, and use `link()` or `productLinks()` in confirmations, so names are clickable in the reply.
-4. Fields AH may leave out are optional. Extra information that fails to load must not fail the tool (`nonFatal`), but don't hide that a result is incomplete.
-5. Add a test, a check in `scripts/check-live.ts` and a row in the README's tools table. A test compares that table with the tools.
+3. A change that reads something at AH and writes it back gets a `queue` (see `changeQueue`), so that parallel calls don't undo each other.
+4. Return a `url` for every product, recipe and offer, and use `link()` or `productLinks()` in confirmations, so names are clickable in the reply.
+5. Fields AH may leave out are optional. Extra information that fails to load must not fail the tool (`nonFatal`), but don't hide that a result is incomplete.
+6. Add a test, a check in `scripts/check-live.ts` and a row in the README's tools table. A test compares that table with the tools.
 
 ## Conventions
 

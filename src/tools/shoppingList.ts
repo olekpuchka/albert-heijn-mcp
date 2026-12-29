@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
   type AhClient,
@@ -13,6 +13,7 @@ import {
 } from "../ahapi/index.ts";
 import {
   addAuthedTool,
+  changeQueue,
   confirmInput,
   itemText,
   link,
@@ -40,6 +41,12 @@ export async function listCall<T>(action: string, fn: () => Promise<T>): Promise
     throw isOrderMode(err) ? new Error(ORDER_MODE_MESSAGE) : wrapError(action, err);
   }
 }
+
+/**
+ * For every change to the list: most read it and write back quantities, and they should land in the
+ * order they were asked for. The server serves one AH account, so there is one list.
+ */
+export const listChanges = changeQueue();
 
 /** Which list items a call is about. */
 const itemsInput = {
@@ -131,6 +138,7 @@ export function registerShoppingListTools(server: McpServer, ctx: ToolContext): 
       name: "ah_add_to_shopping_list",
       title: "Albert Heijn: Add to Shopping List",
       kind: "additive",
+      queue: listChanges,
       description:
         "Add one or more products to your Albert Heijn shopping list. " +
         "Pass an array of items, each with product_id (int) and quantity (int). " +
@@ -168,6 +176,7 @@ export function registerShoppingListTools(server: McpServer, ctx: ToolContext): 
       name: "ah_add_free_text_to_shopping_list",
       title: "Albert Heijn: Add Free-Text to Shopping List",
       kind: "additive",
+      queue: listChanges,
       description:
         "Add a free-text item to the Albert Heijn shopping list (no product ID needed). " +
         "Use for reminders like 'verse bloemen', 'any good wine', or items not found in search. " +
@@ -190,6 +199,7 @@ export function registerShoppingListTools(server: McpServer, ctx: ToolContext): 
       name: "ah_check_shopping_list_items",
       title: "Albert Heijn: Tick Off Shopping List Items",
       kind: "additive",
+      queue: listChanges,
       description:
         "Tick items on the Albert Heijn shopping list off, e.g. when the user has them in the cart or at home; " +
         "checked=false unticks them. Ticked items stay on the list; to take them off, use ah_remove_from_shopping_list. " +
@@ -214,6 +224,7 @@ export function registerShoppingListTools(server: McpServer, ctx: ToolContext): 
       name: "ah_remove_from_shopping_list",
       title: "Albert Heijn: Remove from Shopping List",
       kind: "destructive",
+      queue: listChanges,
       description:
         "Remove one or more items from the Albert Heijn Boodschappenlijst. " +
         "For product items pass product_ids; for free-text items pass names. " +
@@ -234,6 +245,7 @@ export function registerShoppingListTools(server: McpServer, ctx: ToolContext): 
       name: "ah_clear_shopping_list",
       title: "Albert Heijn: Clear Shopping List",
       kind: "destructive",
+      queue: listChanges,
       description: 'Remove ALL items from the Albert Heijn shopping list. Irreversible — requires confirm="yes".',
       input: confirmInput,
     },

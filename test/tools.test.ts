@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { type AhRequest, connect } from "./server.ts";
 
 const LIST = "/mobile-services/shoppinglist/v2/items";
@@ -36,6 +36,57 @@ test("adding to the list adds to the quantity already there, and confirms with l
   const r = await call("ah_add_to_shopping_list", { items: [{ product_id: 1, quantity: 3 }] });
   assert.equal(patched(requests)[0].quantity, 5);
   assert.equal(r.text, `Added to shopping list:\n- ${MILK_LINK} (x3)`);
+});
+
+/** A shopping list that remembers changes, at an AH that takes a moment: without a queue, calls made at once read it before either writes. */
+async function slowList(t: TestContext) {
+  const items: any[] = [{ productId: 1, quantity: 2 }];
+  const { client, call } = await connect(t, (req) => {
+    if (req.path !== LIST) return shoppingList(req);
+    for (const change of req.method === "PATCH" ? req.body.items : []) {
+      const at = items.findIndex((it) => (it.productId ? it.productId === change.productId : it.description === change.description));
+      if (at >= 0) items.splice(at, 1);
+      if (change.quantity > 0) items.push(change);
+    }
+    return { items: items.map((it, position) => ({ position, ...it, productDetails: it.productId && { product: MILK } })) };
+  });
+  const answer = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const res = await answer(...args);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return res;
+  });
+  await client.listTools();
+  const add = (quantity: number) => call("ah_add_to_shopping_list", { items: [{ product_id: 1, quantity }] });
+  return { client, call, add, items };
+}
+
+test("additions made at the same time all count", async (t) => {
+  const { add, items } = await slowList(t);
+  await Promise.all([add(1), add(3)]);
+  assert.deepEqual(items.map((it) => it.quantity), [6]);
+});
+
+test("changes made at the same time land in the order they were asked for", async (t) => {
+  const { add, call, items } = await slowList(t);
+  await Promise.all([
+    add(1),
+    call("ah_clear_shopping_list", { confirm: "yes" }),
+    call("ah_add_free_text_to_shopping_list", { name: "verse bloemen" }),
+  ]);
+  assert.deepEqual(items.map((it) => it.description), ["verse bloemen"]);
+});
+
+test("a change the client gave up on while it waited is not made", async (t) => {
+  const { client, add, items } = await slowList(t);
+  const send = (quantity: number, timeout?: number) =>
+    client.callTool({ name: "ah_add_to_shopping_list", arguments: { items: [{ product_id: 1, quantity }] } }, { timeout });
+  const first = send(1);
+  const abandoned = send(50, 10);
+  await assert.rejects(abandoned, /timed out/i);
+  await first;
+  await add(1);
+  assert.deepEqual(items.map((it) => it.quantity), [4]);
 });
 
 test("ticking off says which items are not on the list", async (t) => {
