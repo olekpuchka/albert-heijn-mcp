@@ -1,17 +1,49 @@
 #!/bin/sh
-# JustRunMyApp: run with "sh /app/start-ah.sh".
-# Keep /app on persistent storage. This installs npm's latest stable release
-# on each restart; an npm/network failure is logged before starting the
-# previously installed package.
+# JustRunMyApp: run with "sh /app/start-ah.sh". Keep /app on persistent storage.
+# On each restart this installs the latest version on npm if it isn't installed yet, from the bundle on GitHub
+# that has everything in it: "npm install" needs more memory than a small server has. If that fails, the
+# installed version starts. The version before it stays in /app/ah-old.
 set -eu
 cd /app
 export PATH="/app/runtime24/bin:$PATH"
 
-echo "[startup] Checking npm for the latest albert-heijn-mcp release"
-if npm install albert-heijn-mcp@latest --save-exact --ignore-scripts --no-audit --no-fund --fetch-retries=1 --fetch-timeout=15000; then
-  echo "[startup] Package update completed"
-else
-  echo "[startup] WARNING: update failed; attempting to start the installed version" >&2
-fi
+# Downloads the bundle to ah.zip, unless that version is installed already.
+download() {
+  node --input-type=module - <<'JS'
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-exec /app/runtime24/bin/node /app/node_modules/albert-heijn-mcp/dist/index.js --transport streamable-http --remote
+const signal = AbortSignal.timeout(30_000);
+const get = async (url) => {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return res;
+};
+const { version } = await (await get("https://registry.npmjs.org/albert-heijn-mcp/latest")).json();
+const installed = existsSync("ah/package.json") ? JSON.parse(readFileSync("ah/package.json")).version : "none";
+console.log(`[startup] Installed: ${installed}, latest: ${version}`);
+if (installed !== version) {
+  const bundle = await get(`https://github.com/olekpuchka/albert-heijn-mcp/releases/download/v${version}/albert-heijn-mcp.mcpb`);
+  writeFileSync("ah.zip", Buffer.from(await bundle.arrayBuffer()));
+}
+JS
+}
+
+update() {
+  rm -rf ah.zip ah-new
+  download || return 1
+  [ -f ah.zip ] || return 0
+  mkdir ah-new && unzip -q ah.zip -d ah-new || return 1
+  rm ah.zip
+  # Only replace the installed version with one that starts.
+  node ah-new/dist/index.js --version || return 1
+  rm -rf ah-old
+  if [ -d ah ]; then mv ah ah-old || return 1; fi
+  mv ah-new ah
+}
+
+echo "[startup] Checking for a new albert-heijn-mcp version"
+update || echo "[startup] WARNING: update failed; starting the installed version" >&2
+
+server=/app/ah/dist/index.js
+[ -f "$server" ] || server=/app/node_modules/albert-heijn-mcp/dist/index.js
+exec node "$server" --transport streamable-http --remote
